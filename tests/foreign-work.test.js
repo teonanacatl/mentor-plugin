@@ -70,3 +70,29 @@ test('work before a pause still counts; commits made in the pause do not', () =>
   assert.strictEqual(s.state().task.pausedWork, 10);
   assert.ok(s.events().some((e) => e.type === 'resume' && e.auto && e.pausedWork === 10));
 });
+
+test('/mentor:done during a pause does not credit the pause to the user', () => {
+  const s = setup();
+  s.prompt('/mentor:task parser #parsing');
+  s.prompt('/mentor:off normalny tryb na chwilę');
+  s.append('parser.js', lines(100, 'written in the pause'));
+  const done = s.prompt('/mentor:done');
+  assert.match(done.json.systemMessage, /100 linii z pauzy/);
+  const event = s.events().find((e) => e.type === 'task_done');
+  assert.strictEqual(event.pausedWork, 100);
+  assert.match(ctx(s.prompt('/mentor:review-week')), /hint level \(without work from pauses\): 0 none: 0/);
+});
+
+test('a task started during a pause does not inherit the work from before it', () => {
+  const s = setup();
+  s.prompt('/mentor:task pierwsze');
+  s.prompt('/mentor:off normalny tryb na chwilę');
+  s.append('pause.js', lines(80, 'before the second task'));
+  s.prompt('/mentor:task drugie');
+  s.prompt('/mentor:on');
+  s.append('app.js', lines(5, 'mine'));
+  s.prompt('/mentor:done');
+  const event = s.events().filter((e) => e.type === 'task_done').pop();
+  assert.deepStrictEqual([event.title, event.pausedWork, event.totalLines], ['drugie', 0, 5]);
+  assert.strictEqual(s.events().find((e) => e.type === 'resume').pausedWork, 80, 'the pause as a whole still shows all of it');
+});

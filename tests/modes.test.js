@@ -102,3 +102,25 @@ test('Polish word order and phrasing in the title signals', () => {
   s.prompt('/mentor:task Obsługa błędów formularza');
   assert.strictEqual(s.state().task.mode, 'practice');
 });
+
+test('a pause inside explain mode counts its lines once, and explain goes on after it', () => {
+  const s = setup();
+  s.prompt('/mentor:task parser #parsing --mode explain');
+  s.append('explained.js', lines(10, 'explained'));
+  s.prompt('/mentor:off pilny hotfix');
+  s.append('paused.js', lines(20, 'in the pause'));
+  s.prompt('/mentor:on');
+  s.append('again.js', lines(5, 'explained again'));
+  s.prompt('/mentor:done');
+  const event = s.events().find((e) => e.type === 'task_done');
+  assert.deepStrictEqual([event.explainWork, event.pausedWork, event.totalLines], [15, 20, 35]);
+
+  s.prompt('/mentor:task drugi --mode explain');
+  s.prompt('/mentor:mode normal rutynowa migracja');
+  s.append('normal.js', lines(7, 'normal mode'));
+  s.prompt('/mentor:on');
+  s.append('late.js', lines(4, 'explained after normal mode'));
+  s.prompt('/mentor:done');
+  const second = s.events().filter((e) => e.type === 'task_done').pop();
+  assert.deepStrictEqual([second.explainWork, second.pausedWork], [4, 7]);
+});

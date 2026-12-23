@@ -701,40 +701,56 @@ function isActive(cfg, proj, state) {
 // snapshot marks where the pause began, so what appears during it is told apart later.
 function startPause(proj, cfg, state, reason, until, indefinite = false) {
   const task = state.task;
+  // Explain stops at the pause, or the same lines would count as explainWork and pausedWork.
+  if (task) endExplain(proj, cfg, task);
   if (task && proj.git && !task.attempted && attemptLines(proj, cfg, task.attemptBaseline || task.baseline) >= cfg.minLines) {
     task.attempted = true;
   }
-  const baseline = (state.pause && state.pause.baseline) || (proj.git ? compact(snapshot(proj, cfg)) : null);
-  state.pause = { until, reason, baseline, ...(indefinite ? { indefinite: true } : {}) };
+  const { baseline, lines } = state.pause || {};
+  state.pause = {
+    until, reason, baseline: baseline || (proj.git ? compact(snapshot(proj, cfg)) : null),
+    ...(lines ? { lines } : {}), ...(indefinite ? { indefinite: true } : {}),
+  };
 }
 
-// Ends a pause (`/mentor:on`, or on its own when the time is up). Code that appeared during the
-// pause may be Claude's: it does not count as the user's attempt, and the task records it as
-// pausedWork so the review and the weekly stats do not credit it to the user.
-function endPause(proj, cfg, state, auto, now = Date.now()) {
+// Books the code that appeared during the pause so far and moves the start of the count to now.
+// It may not be the user's: it does not count as their attempt, and the open task records it as
+// pausedWork so the review and the weekly stats do not credit it to the user. Called when the
+// pause ends, and when a task is closed or opened inside it.
+function settlePause(proj, cfg, state) {
   const pause = state.pause;
-  state.pause = null;
+  if (!pause || !proj.git) return;
+  const fresh = compact(snapshot(proj, cfg));
   let lines = 0;
   let files = [];
-  if (proj.git) {
-    const fresh = compact(snapshot(proj, cfg));
-    if (pause && isCurrent(pause.baseline)) {
-      const d = diffSnapshots(pause.baseline, snapshot(proj, cfg, effectiveBase(proj, pause.baseline.base, pause.baseline.at).base));
-      lines = d.n;
-      files = d.files;
-    }
-    if (state.task) state.task.attemptBaseline = fresh;
-    for (const s of Object.values(state.sessions)) s.baseline = fresh;
+  if (isCurrent(pause.baseline)) {
+    const d = diffSnapshots(pause.baseline, snapshot(proj, cfg, effectiveBase(proj, pause.baseline.base, pause.baseline.at).base));
+    lines = d.n;
+    files = d.files;
   }
+  pause.baseline = fresh;
+  for (const s of Object.values(state.sessions)) s.baseline = fresh;
+  const task = state.task;
+  if (task) task.attemptBaseline = fresh;
+  if (!lines) return;
+  pause.lines = (pause.lines || 0) + lines;
+  if (task) {
+    task.pausedWork = (task.pausedWork || 0) + lines;
+    task.pausedFiles = [...new Set([...(task.pausedFiles || []), ...files])];
+  }
+}
+
+// Ends a pause (`/mentor:on`, or on its own when the time is up).
+function endPause(proj, cfg, state, auto, now = Date.now()) {
+  const pause = state.pause;
+  settlePause(proj, cfg, state);
+  state.pause = null;
   const task = state.task;
   if (task) {
     task.lastActiveAt = auto ? Math.max(task.lastActiveAt || task.startedAt, pause.until) : now;
-    if (lines) {
-      task.pausedWork = (task.pausedWork || 0) + lines;
-      task.pausedFiles = [...new Set([...(task.pausedFiles || []), ...files])];
-    }
+    if (task.mode === 'explain') startExplain(proj, cfg, task);
   }
-  logEvent(proj, 'resume', { auto, pausedWork: lines, task: task ? task.title : null });
+  logEvent(proj, 'resume', { auto, pausedWork: pause.lines || 0, task: task ? task.title : null });
 }
 
 // Explain mode is a stretch of one task in which Claude writes code on purpose. Like a pause, the
@@ -1358,7 +1374,7 @@ module.exports = {
   config, gate, asksForCode, isQuestion, stripPasted, t, levelName, readInput, git, gitTry, project, loadState, saveState,
   MODES, MODE_SCOPE, EVENT_V, logText, modeOf, inferMode, parseTaskArgs, inScope, unmatchedScope, scopePrefixes, assistAllowed,
   forgetEvents, journalStats, topicProfile,
-  lockState, logEvent, logError, pruneEvents, isEnabled, isPaused, isActive, startPause, endPause, expirePause, touchTask,
+  lockState, logEvent, logError, pruneEvents, isEnabled, isPaused, isActive, startPause, settlePause, endPause, expirePause, touchTask,
   startExplain, endExplain, expireCheckpoint,
   fmtTime, localDate,
   headCommit, snapshot, compact, isCurrent, changedLines, attemptLines, effectiveBase, reviewDiff, hasSessionBaseline,

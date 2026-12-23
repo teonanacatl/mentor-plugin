@@ -30,6 +30,8 @@ function context(text, systemMessage) {
 // (a bug → debug, understanding code → read), else the default.
 function newTask(ctx, title, implicit, opts = {}) {
   const { cfg, proj, state, input, now } = ctx;
+  const paused = lib.isPaused(state);
+  if (paused) lib.settlePause(proj, cfg, state); // what the pause left so far is not this task's
   const baseline = implicit
     ? lib.sessionBaseline(proj, cfg, state, input.session_id, now)
     : lib.compact(lib.snapshot(proj, cfg));
@@ -43,7 +45,8 @@ function newTask(ctx, title, implicit, opts = {}) {
   lib.logEvent(proj, 'task_start', { title, mode, ...extra, ...(implicit ? { implicit: true } : {}) });
   return { title, mode, ...(inferred ? { modeInferred: true } : {}), ...extra,
     // A task in explain mode from the start: everything written in it is counted as explainWork.
-    ...(mode === 'explain' ? { explainBaseline: baseline } : {}),
+    // During a pause it is the pause's work first; explain starts when the pause ends.
+    ...(mode === 'explain' && !paused ? { explainBaseline: baseline } : {}),
     startedAt: now, lastActiveAt: now, activeMs: 0, hint: 0, baseline, attempted: false };
 }
 
@@ -147,6 +150,7 @@ function handleCommand(ctx, name, args) {
       const minutes = Math.round((task.activeMs || 0) / 60000);
       const wallMinutes = Math.round((now - task.startedAt) / 60000);
       const mode = task.mode || lib.modeOf(cfg, state);
+      if (paused) lib.settlePause(proj, cfg, state);
       lib.endExplain(proj, cfg, task);
       const review = lib.reviewDiff(proj, cfg, task.baseline, task.pausedFiles || [], task.scope, task.explainFiles || []);
       const changed = review ? review.stat !== '' : null;
@@ -231,7 +235,6 @@ function handleCommand(ctx, name, args) {
       const reason = restWords.join(' ').trim();
       if (wanted === 'normal') {
         const today = checkPauseReason(cfg, reason, now, 'modeNeedsReason');
-        if (task) lib.endExplain(proj, cfg, task);
         lib.startPause(proj, cfg, state, reason, now + NEVER_MS, true);
         lib.logEvent(proj, 'pause', { reason, mode: 'normal', indefinite: true, task: task ? task.title : null, today: today + 1 });
         save();
@@ -246,7 +249,7 @@ function handleCommand(ctx, name, args) {
       let explained = 0;
       if (wanted === 'explain') {
         task.mode = 'explain';
-        lib.startExplain(proj, cfg, task);
+        if (!lib.isPaused(state)) lib.startExplain(proj, cfg, task);
       } else {
         if (task) explained = lib.endExplain(proj, cfg, task);
         state.mode = wanted;
