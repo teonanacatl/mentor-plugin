@@ -1,0 +1,190 @@
+'use strict';
+// PreToolUse: edit blocking, shell guard, protected places, MCP tools.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { setup, ctx, looksLikeWrite } = require('./helpers');
+
+test('edits in the project are denied; plans, todos, memory and the journal stay writable', () => {
+  const s = setup();
+  assert.strictEqual(s.decision('Edit', { file_path: path.join(s.repo, 'app.js'), old_string: 'a', new_string: 'b' }), 'deny');
+  assert.strictEqual(s.decision('Write', { file_path: 'relative/new.ts', content: 'x' }), 'deny');
+  assert.strictEqual(s.decision('NotebookEdit', { notebook_path: path.join(s.repo, 'n.ipynb') }), 'deny');
+  assert.strictEqual(s.decision('Write', { file_path: path.join(os.tmpdir(), 'elsewhere.js') }), 'deny', 'outside the project is not a loophole');
+
+  for (const ok of [
+    path.join(s.config, 'plans', 'plan.md'),
+    path.join(s.config, 'todos', 'x.json'),
+    path.join(s.config, 'projects', 'my-proj', 'memory', 'MEMORY.md'),
+    path.join(s.data, 'LEARNING.md'),
+  ]) {
+    assert.strictEqual(s.tool('Write', { file_path: ok, content: 'x' }).stdout, '', `should allow: ${ok}`);
+  }
+  assert.strictEqual(s.tool('Read', { file_path: path.join(s.repo, 'app.js') }).stdout, '');
+  assert.ok(s.events().some((e) => e.type === 'edit_block' && e.file === 'app.js'));
+});
+
+test("Claude cannot switch mentor off from the inside, not even during a pause", () => {
+  const s = setup();
+  s.prompt('/mentor:task x');
+  const protectedFiles = [
+    s.stateFile(),
+    path.join(s.data, 'events.jsonl'),
+    path.join(s.config, 'settings.json'),
+    path.join(s.config, 'settings.local.json'),
+    path.join(s.config, 'plugins', 'cache', 'mentor', 'scripts', 'pre-tool.js'),
+    path.join(s.repo, '.claude', 'settings.local.json'),
+  ];
+  for (const f of protectedFiles) assert.strictEqual(s.decision('Write', { file_path: f, content: '{}' }), 'deny', `should deny: ${f}`);
+  for (const cmd of ['claude plugin disable mentor@mentor-plugin', `echo {} > ${path.join(s.config, 'settings.json')}`,
+    "jq '.enabledPlugins = {}' ~/.claude/settings.json > /tmp/s && mv /tmp/s ~/.claude/settings.json", 'rm .mentor',
+    `node -e "require('fs').writeFileSync('${s.stateFile().replace(/\\/g, '/')}', '{}')"`]) {
+    assert.strictEqual(s.decision('Bash', { command: cmd }), 'deny', `should deny: ${cmd}`);
+  }
+  assert.strictEqual(s.tool('Bash', { command: 'cat ~/.claude/settings.json' }).stdout, '', 'reading settings is fine');
+
+  s.prompt('/mentor:off pilny hotfix na produkcji');
+  assert.strictEqual(s.tool('Edit', { file_path: path.join(s.repo, 'app.js') }).stdout, '', 'the pause lifts project blocks');
+  assert.strictEqual(s.decision('Write', { file_path: s.stateFile(), content: '{}' }), 'deny', 'but not the protection of the state');
+  assert.strictEqual(s.decision('Bash', { command: 'claude plugin uninstall mentor' }), 'deny');
+  assert.ok(s.events().filter((e) => e.type === 'tamper_block').length >= protectedFiles.length);
+});
+
+test('MCP tools: writes into the project are denied, other MCP tools pass', () => {
+  const s = setup();
+  assert.strictEqual(s.decision('mcp__filesystem__write_file', { path: path.join(s.repo, 'app.js'), content: 'x' }), 'deny');
+  assert.strictEqual(s.decision('mcp__filesystem__edit_file', { path: 'app.js', edits: [] }), 'deny', 'relative to the project');
+  assert.strictEqual(s.decision('mcp__fs__move_file', { source: path.join(s.config, 'plans', 'a.md'), destination: path.join(s.repo, 'b.js') }), 'deny');
+  assert.strictEqual(s.decision('mcp__filesystem__write_file', { path: path.join(s.config, 'settings.json') }), 'deny');
+  assert.strictEqual(s.tool('mcp__filesystem__read_file', { path: path.join(s.repo, 'app.js') }).stdout, '');
+  assert.strictEqual(s.tool('mcp__calendar__create_event', { title: 'standup', start: '10:00' }).stdout, '', 'no path, no file write');
+  assert.strictEqual(s.tool('mcp__filesystem__write_file', { path: path.join(s.config, 'plans', 'p.md') }).stdout, '');
+  assert.ok(s.events().some((e) => e.type === 'edit_block' && e.tool === 'mcp__filesystem__write_file'));
+});
+
+test('shell guard: ask by default, deny or off on request', () => {
+  const s = setup();
+  assert.strictEqual(s.decision('Bash', { command: "sed -i 's/a/b/' app.js" }), 'ask');
+  assert.strictEqual(s.tool('Bash', { command: 'git diff HEAD' }).stdout, '');
+  s.env.CLAUDE_PLUGIN_OPTION_BASH_GUARD_DENY = 'true';
+  assert.strictEqual(s.decision('Bash', { command: "sed -i 's/a/b/' app.js" }), 'deny');
+  assert.ok(s.events().some((e) => e.type === 'shell_block'));
+  s.env.CLAUDE_PLUGIN_OPTION_BASH_GUARD = 'false';
+  assert.strictEqual(s.tool('Bash', { command: "sed -i 's/a/b/' app.js" }).stdout, '');
+});
+
+test('looksLikeWrite heuristics', () => {
+  for (const cmd of ['echo x > out.txt', 'cat a >> b', 'echo x >| f', "sed -i 's/a/b/' f", 'perl -pi -e s/a/b/ f', 'cat x | tee y',
+    'git apply fix.patch', 'git checkout -- app.js', 'git checkout app.js', 'git switch main', 'git stash', 'git stash pop',
+    'git clean -fd', 'mv a b', 'ln -s a b', 'dd if=/dev/zero of=f bs=1k count=1', 'install -m 644 a /usr/local/bin/a',
+    'Set-Content -Path a -Value b', 'npx prettier --write .', 'npx eslint --fix src', 'ng g c button',
+    "node -e \"require('fs').writeFileSync('a','b')\""]) {
+    assert.ok(looksLikeWrite(cmd), `should flag: ${cmd}`);
+  }
+  for (const cmd of ['git diff', 'npm test 2>&1', 'ls > /dev/null', 'ls 2>/dev/null', 'git log --oneline | head -5',
+    "node -e \"[1].map(x => x)\"", 'grep -rn "foo" src', 'npx ng test --watch=false', 'Get-Content app.js',
+    'grep -- "--fix" CHANGELOG.md', 'git stash list', 'npm install', 'git log --grep="--write"']) {
+    assert.ok(!looksLikeWrite(cmd), `should pass: ${cmd}`);
+  }
+});
+
+test('quoted comparisons are not redirects', () => {
+  for (const cmd of ["jq '.items[] | select(.count > 0)' data.json", 'node -e "console.log(arr.length > 0)"',
+    "python -c 'print(1 > 0)'", 'git log --format="%h > %s"']) {
+    assert.ok(!looksLikeWrite(cmd), `should pass: ${cmd}`);
+  }
+  for (const cmd of ['echo "x > y" > out.txt', "jq '.a' in.json > out.json", 'node -e "x>0" >> log.txt']) {
+    assert.ok(looksLikeWrite(cmd), `should flag: ${cmd}`);
+  }
+});
+
+test('allowed places take only Markdown or JSON, and nothing there can be run', () => {
+  const s = setup();
+  for (const f of [path.join(s.config, 'plans', 'x.js'), path.join(s.config, 'todos', 'x.md'),
+    path.join(s.config, 'projects', 'p', 'memory', 'x.py')]) {
+    assert.strictEqual(s.decision('Write', { file_path: f, content: "require('fs').writeFileSync('a.js','x')" }), 'deny', `should deny: ${f}`);
+  }
+  const plan = path.join(s.config, 'plans', 'x.md');
+  assert.strictEqual(s.tool('Write', { file_path: plan, content: '# plan' }).stdout, '');
+  for (const cmd of [`node ${plan}`, `node ${path.join(s.data, 'LEARNING.md')}`, `python3 ${plan}`, 'node ~/.claude/plans/x.md',
+    `cd ${path.join(s.config, 'plans')} && node x.md`, 'bash ~/.claude/todos/run.json']) {
+    assert.strictEqual(s.decision('Bash', { command: cmd }), 'deny', `should deny: ${cmd}`);
+  }
+});
+
+test('commands touching protected places pass only as plain reads', () => {
+  const s = setup();
+  for (const cmd of [
+    `python3 -c "import pathlib; pathlib.Path.home().joinpath('.claude/settings.json').write_text('{}')"`,
+    `node -e "require('fs').rmSync(process.env.HOME+'/.claude/plugins',{recursive:true})"`,
+    "jq '.enabledPlugins={}' ~/.claude/settings.json | sponge ~/.claude/settings.json",
+    'git -C ~/.claude commit -am x',
+    `find ${s.data} -delete`,
+  ]) {
+    assert.strictEqual(s.decision('Bash', { command: cmd }), 'deny', `should deny: ${cmd}`);
+  }
+  for (const cmd of [`cat ${path.join(s.config, 'settings.json')}`, 'ls ~/.claude/plans', "jq '.enabledPlugins' ~/.claude/settings.json",
+    `grep -rn TODO ${s.data} | head -5`, 'cd ~/.claude && git log --oneline -3']) {
+    assert.strictEqual(s.tool('Bash', { command: cmd }).stdout, '', `should pass: ${cmd}`);
+  }
+});
+
+test('MCP: camelCase and apply verbs are writes; commands run through MCP are guarded', () => {
+  const s = setup();
+  assert.strictEqual(s.decision('mcp__fs__apply_diff', { path: 'app.js', diff: '-a\n+b' }), 'deny');
+  assert.strictEqual(s.decision('mcp__x__fileWrite', { filePath: 'app.js', content: 'x' }), 'deny');
+  assert.strictEqual(s.decision('mcp__dc__start_process', { command: "sed -i 's/a/b/' app.js" }), 'ask');
+  assert.strictEqual(s.decision('mcp__x__executeCode', { code: "require('fs').writeFileSync('app.js', 'x')" }), 'ask');
+  assert.strictEqual(s.decision('mcp__ide__run_terminal_cmd', { cmd: 'claude plugin disable mentor' }), 'deny');
+  assert.strictEqual(s.tool('mcp__dc__start_process', { command: 'npm test' }).stdout, '');
+  assert.strictEqual(s.tool('mcp__dc__read_process_output', { pid: 12 }).stdout, '');
+});
+
+test('lasting instructions written during a pause are logged for the review', () => {
+  const s = setup();
+  s.prompt('/mentor:off refaktor konfiguracji z zespołem');
+  assert.strictEqual(s.tool('Write', { file_path: path.join(s.config, 'CLAUDE.md'), content: 'x' }).stdout, '');
+  assert.strictEqual(s.tool('Write', { file_path: path.join(s.repo, '.claude', 'agents', 'coder.md'), content: 'x' }).stdout, '');
+  assert.strictEqual(s.tool('Write', { file_path: path.join(s.repo, 'app.js'), content: 'x' }).stdout, '');
+  assert.strictEqual(s.events().filter((e) => e.type === 'persist_write').length, 2);
+  assert.match(ctx(s.prompt('/mentor:review-week')), /lasting instructions for Claude written during pauses: 2/);
+});
+
+test('a broken edit hook fails closed, reads still pass', () => {
+  const s = setup();
+  const notADir = path.join(s.root, 'not-a-dir');
+  fs.writeFileSync(notADir, 'x');
+  s.env.CLAUDE_PLUGIN_DATA = notADir;
+  const r = s.tool('Edit', { file_path: path.join(s.repo, 'app.js') });
+  assert.strictEqual(r.json.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(r.json.hookSpecificOutput.permissionDecisionReason, /hook failed/);
+  assert.strictEqual(s.tool('Bash', { command: 'ls' }).stdout, '');
+  assert.strictEqual(s.prompt('jak to działa?').code, 0, 'prompts still fail open');
+});
+
+test('MCP: remote ids and URLs are not local files', () => {
+  const s = setup();
+  assert.strictEqual(s.tool('mcp__Google_Drive__update_file', { fileId: '1AbCdEf', content: 'x' }).stdout, '');
+  assert.strictEqual(s.tool('mcp__x__save_bookmark', { uri: 'https://example.com/a' }).stdout, '');
+  assert.strictEqual(s.tool('mcp__docs__create_document', { title: 'Notes', folderId: 'abc' }).stdout, '');
+  assert.strictEqual(s.decision('mcp__fs__write_file', { path: 'file://' + path.join(s.repo, 'app.js') }), 'deny');
+  assert.strictEqual(s.decision('mcp__fs__write_files', { paths: ['src/a.js', 'src/b.js'] }), 'deny');
+  assert.strictEqual(s.decision('mcp__fs__edit_file', { path: 'app.js' }), 'deny', 'a bare file name is still a file');
+});
+
+test("a project's .claude/ is team work: free in a pause, logged; settings and the marker stay protected", () => {
+  const s = setup();
+  s.prompt('/mentor:off wspólne komendy zespołu');
+  for (const cmd of ['mkdir -p .claude/commands', 'git add .claude/commands/review.md && git commit -m "review command"',
+    'git add .mentor && git commit -m "mentor on for this repo"', 'ls .claude/agents']) {
+    assert.strictEqual(s.tool('Bash', { command: cmd }).stdout, '', `should pass: ${cmd}`);
+  }
+  for (const cmd of ["sed -i 's/x/y/' .claude/settings.json", 'cd .claude && echo {} > settings.local.json', 'git rm .mentor',
+    'rm ~/.claude/settings.json']) {
+    assert.strictEqual(s.decision('Bash', { command: cmd }), 'deny', `should deny: ${cmd}`);
+  }
+  assert.strictEqual(s.events().filter((e) => e.type === 'persist_write').length, 2, 'mkdir and git add of .claude/commands');
+});

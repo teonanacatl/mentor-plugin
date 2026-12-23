@@ -1,0 +1,124 @@
+'use strict';
+// Tasks, the hint ladder and /mentor:done.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { setup, commit, ctx } = require('./helpers');
+
+test('task without a title and off without a reason are refused', () => {
+  const s = setup();
+  assert.strictEqual(s.prompt('/mentor:task').code, 2);
+  const off = s.prompt('/mentor:off');
+  assert.strictEqual(off.code, 2);
+  assert.match(off.stderr, /podaj powód/);
+});
+
+test('hint ladder climbs one level per call and stops at 4', () => {
+  const s = setup();
+  s.prompt('/mentor:task parser');
+  const levels = [];
+  for (let i = 0; i < 5; i++) {
+    const r = s.prompt('/mentor:hint utknąłem');
+    levels.push(s.state().task.hint);
+    if (i === 0) assert.match(r.json.systemMessage, /Podpowiedź 1\/4 · kierunek/);
+    if (i === 1) assert.match(ctx(r), /level is now 2\/4.*concept/);
+    if (i === 4) assert.match(ctx(r), /already at its top/);
+  }
+  assert.deepStrictEqual(levels, [1, 2, 3, 4, 4]);
+  assert.match(ctx(s.prompt('a teraz?')), /hint level 4\/4 \(sketch\)/);
+});
+
+test('hint without a task opens an implicit one', () => {
+  const s = setup();
+  s.prompt('/mentor:hint routing');
+  const task = s.state().task;
+  assert.strictEqual(task.title, '(untitled)', 'with log_text off the stuck description is not a title');
+  assert.strictEqual(task.hint, 1);
+
+  const t = setup();
+  t.env.CLAUDE_PLUGIN_OPTION_LOG_TEXT = 'true';
+  t.prompt('/mentor:hint routing');
+  assert.strictEqual(t.state().task.title, 'routing');
+});
+
+test('done closes the task, writes the journal; review-week sums it up', () => {
+  const s = setup();
+  s.prompt('/mentor:task walidacja IP');
+  s.prompt('/mentor:hint');
+  s.prompt('/mentor:hint');
+  s.append('app.js', '// my attempt\n');
+  const done = s.prompt('/mentor:done regex nie wystarcza, trzeba sprawdzić zakres oktetów');
+  assert.match(ctx(done), /Highest hint level: 2\/4.*Repo changed since the task started: yes/);
+  assert.match(done.json.systemMessage, /Zamknięte: walidacja IP · podpowiedzi 2\/4/);
+  assert.strictEqual(s.state().task, null);
+
+  const journal = fs.readFileSync(path.join(s.data, 'LEARNING.md'), 'utf8');
+  assert.match(journal, /— walidacja IP/);
+  assert.match(journal, /in my words: regex nie wystarcza/);
+
+  s.prompt('/mentor:off deadline');
+  const review = s.prompt('/mentor:review-week');
+  assert.match(ctx(review), /closed: 1/);
+  assert.match(ctx(review), /2 concept: 1/);
+  assert.match(ctx(review), /deadline/);
+  assert.match(ctx(review), /hint 2\/4/);
+});
+
+test('done without a task says so', () => {
+  const s = setup();
+  const r = s.prompt('/mentor:done');
+  assert.strictEqual(r.code, 0);
+  assert.match(r.json.systemMessage, /Brak otwartego zadania/);
+});
+
+test('done shows new files with their content, commits, and leaves lock files out', () => {
+  const s = setup();
+  s.append('old-dirt.js', 'before the task\n');
+  s.prompt('/mentor:task review');
+  s.append('app.js', 'const committed = 1;\n');
+  commit(s.repo, 'wip');
+  fs.writeFileSync(path.join(s.repo, 'feature.js'), 'export function feature() {\n  return 42;\n}\n');
+  fs.writeFileSync(path.join(s.repo, 'package-lock.json'), '{"lockfileVersion": 3}\n');
+  const text = ctx(s.prompt('/mentor:done'));
+  assert.match(text, /app\.js \| \+1 -0/);
+  assert.match(text, /feature\.js \| \+3 -0 \(new, untracked\)/);
+  assert.match(text, /\+const committed = 1;/);
+  assert.match(text, /\+export function feature\(\) \{\n\+  return 42;/);
+  assert.match(text, /git status --short:\n.*\?\? feature\.js/s);
+  assert.match(text, /commits during the task included/);
+  assert.doesNotMatch(text, /lockfileVersion/);
+  assert.doesNotMatch(text, /before the task\n/, 'old dirt is left out of the diff');
+});
+
+test('done fits whole files into the budget and lists the rest', () => {
+  const s = setup();
+  s.prompt('/mentor:task duży diff');
+  fs.writeFileSync(path.join(s.repo, 'a-small.js'), 'small();\n');
+  fs.writeFileSync(path.join(s.repo, 'b-big.js'), 'x'.repeat(20000) + '\n');
+  fs.writeFileSync(path.join(s.repo, 'c-small.js'), 'also();\n');
+  const text = ctx(s.prompt('/mentor:done'));
+  assert.match(text, /\+small\(\);/);
+  assert.match(text, /\+also\(\);/);
+  assert.match(text, /Not included, the diff budget ran out: b-big\.js/);
+
+  const one = setup();
+  one.prompt('/mentor:task jeden wielki plik');
+  one.append('app.js', 'y'.repeat(20000) + '\n');
+  assert.match(ctx(one.prompt('/mentor:done')), /app\.js cut at 12000 characters/);
+});
+
+test('the hint ladder can be set and reset', () => {
+  const s = setup();
+  s.prompt('/mentor:task parser');
+  const set = s.prompt('/mentor:hint 3 nie wiem, jakiego API użyć');
+  assert.match(set.json.systemMessage, /Podpowiedź ustawiona na 3\/4 · API/);
+  assert.match(ctx(set), /level is now 3\/4 \(set by the user, was 0\/4\).*cumulative/);
+  assert.ok(s.events().some((e) => e.type === 'hint' && e.level === 3 && e.jump));
+  assert.match(s.prompt('/mentor:hint reset').json.systemMessage, /Drabina od zera/);
+  assert.strictEqual(s.state().task.hint, 0);
+  s.prompt('/mentor:hint');
+  assert.strictEqual(s.state().task.hint, 1);
+  assert.strictEqual(s.state().task.title, 'parser');
+});
