@@ -110,6 +110,7 @@ function handleCommand(ctx, name, args) {
       state.task = current;
       const before = current.hint;
       if (m && m[1].toLowerCase() === 'reset') {
+        current.maxHint = Math.max(current.maxHint || 0, before);
         current.hint = 0;
         lib.logEvent(proj, 'hint', { title: current.title, level: 0, reset: true });
         save();
@@ -118,6 +119,7 @@ function handleCommand(ctx, name, args) {
       }
       const atMax = !m && before >= lib.MAX_HINT;
       current.hint = m ? Number(m[1]) : Math.min(lib.MAX_HINT, before + 1);
+      current.maxHint = Math.max(current.maxHint || 0, before, current.hint);
       const jump = current.hint > before + 1;
       lib.logEvent(proj, 'hint', { title: current.title, level: current.hint, ...(m ? { set: true } : {}), ...(jump ? { jump: true } : {}) });
       save();
@@ -150,6 +152,8 @@ function handleCommand(ctx, name, args) {
       const minutes = Math.round((task.activeMs || 0) / 60000);
       const wallMinutes = Math.round((now - task.startedAt) / 60000);
       const mode = task.mode || lib.modeOf(cfg, state);
+      // The help the task needed is the highest level it reached, not where the ladder stands now.
+      const hint = Math.max(task.maxHint || 0, task.hint);
       if (paused) lib.settlePause(proj, cfg, state);
       lib.endExplain(proj, cfg, task);
       const review = lib.reviewDiff(proj, cfg, task.baseline, task.pausedFiles || [], task.scope, task.explainFiles || []);
@@ -159,7 +163,7 @@ function handleCommand(ctx, name, args) {
       // With a scope, how much of the change is in the user's part: 2 of 122 lines is not "solved alone".
       const split = task.scope && review ? review.scopeSplit : null;
       lib.logEvent(proj, 'task_done', {
-        title: task.title, hint: task.hint, mode, minutes, wallMinutes, changed, pausedWork, learned: args || '',
+        title: task.title, hint, mode, minutes, wallMinutes, changed, pausedWork, learned: args || '',
         ...(task.explainUsed ? { explainUsed: true, explainWork } : {}),
         ...(task.topics ? { topics: task.topics } : {}), ...(task.scope ? { scope: task.scope } : {}),
         ...(split ? { scopeLines: split.mine, otherLines: split.other } : {}),
@@ -168,7 +172,7 @@ function handleCommand(ctx, name, args) {
       });
       lib.appendLearning(
         `## ${lib.localDate(now)} — ${task.title}\n` +
-        `- hints: ${task.hint}/${lib.MAX_HINT} (${lib.LEVELS.en[task.hint]}) · ${minutes} min of work · mode ${mode}` +
+        `- hints: ${hint}/${lib.MAX_HINT} (${lib.LEVELS.en[hint]}) · ${minutes} min of work · mode ${mode}` +
         (task.topics ? ` · topics ${task.topics.join(', ')}` : '') + (task.transfer ? ' · transfer exercise' : '') + '\n' +
         (task.scope ? `- my part: ${task.scope.join(', ')} (the rest may be Claude's)` +
           (split ? ` · ${split.mine} of ${split.mine + split.other} changed lines in my part` : '') + '\n' : '') +
@@ -179,8 +183,8 @@ function handleCommand(ctx, name, args) {
       save();
       const changedText = changed === null ? 'unknown (not a git repo)' : changed ? 'yes' : 'no';
       let text =
-        `[mentor] Task closed: "${task.title}". Highest hint level: ${task.hint}/${lib.MAX_HINT} ` +
-        `(${lib.LEVELS.en[task.hint]}). Mode: ${mode}. Work time: ${minutes} min (open for ${wallMinutes} min). ` +
+        `[mentor] Task closed: "${task.title}". Highest hint level: ${hint}/${lib.MAX_HINT} ` +
+        `(${lib.LEVELS.en[hint]}). Mode: ${mode}. Work time: ${minutes} min (open for ${wallMinutes} min). ` +
         `Repo changed since the task started: ${changedText}. ` +
         `User's own summary: ${args ? `"${args}"` : 'none given'}. An entry was appended to the learning journal ${lib.LEARNING_FILE}. ` +
         `Today is ${lib.localDate(now)}.` +
@@ -208,7 +212,7 @@ function handleCommand(ctx, name, args) {
             `Run git diff ${review.base.slice(0, 7)} -- <file> (or read the file, if untracked) for these.`;
         }
       }
-      return context(text, lib.t(cfg, 'taskDone', { task: task.title, n: task.hint, min: minutes }) +
+      return context(text, lib.t(cfg, 'taskDone', { task: task.title, n: hint, min: minutes }) +
         (pausedWork ? lib.t(cfg, 'taskDonePaused', { lines: pausedWork }) : '') +
         (explainWork ? lib.t(cfg, 'taskDoneExplain', { lines: explainWork }) : '') +
         (split ? lib.t(cfg, 'taskDoneScope', { mine: split.mine, all: split.mine + split.other }) : ''));

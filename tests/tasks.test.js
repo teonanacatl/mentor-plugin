@@ -122,3 +122,16 @@ test('the hint ladder can be set and reset', () => {
   assert.strictEqual(s.state().task.hint, 1);
   assert.strictEqual(s.state().task.title, 'parser');
 });
+
+test('done records the highest hint level, also after a reset or a lower one', () => {
+  const s = setup();
+  s.prompt('/mentor:task parser');
+  s.prompt('/mentor:hint 3');
+  s.prompt('/mentor:hint reset');
+  s.prompt('/mentor:hint 1');
+  const done = s.prompt('/mentor:done');
+  assert.match(ctx(done), /Highest hint level: 3\/4 \(API\)/);
+  assert.match(done.json.systemMessage, /podpowiedzi 3\/4/);
+  assert.match(fs.readFileSync(path.join(s.data, 'LEARNING.md'), 'utf8'), /hints: 3\/4 \(API\)/);
+  assert.strictEqual(s.events().find((e) => e.type === 'task_done').hint, 3);
+});
