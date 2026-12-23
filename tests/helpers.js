@@ -19,8 +19,19 @@ const commit = (repo, msg) => {
 };
 const lines = (n, tag = 'line') => Array.from({ length: n }, (_, i) => `// ${tag} ${i}`).join('\n') + '\n';
 
+// A throwaway directory, removed when the test file ends.
+const roots = [];
+function tempRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mentor-test-'));
+  roots.push(root);
+  return root;
+}
+process.on('exit', () => {
+  for (const root of roots) fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+});
+
 function setup({ git = true, root: shared } = {}) {
-  const root = shared || fs.mkdtempSync(path.join(os.tmpdir(), 'mentor-test-'));
+  const root = shared || tempRoot();
   const repo = fs.mkdtempSync(path.join(root, 'repo-'));
   const data = path.join(root, 'data');
   const config = path.join(root, 'claude-config');
@@ -78,4 +89,4 @@ function setup({ git = true, root: shared } = {}) {
 
 const ctx = (r) => r.json && r.json.hookSpecificOutput && r.json.hookSpecificOutput.additionalContext;
 
-module.exports = { SCRIPTS, commit, lines, setup, ctx, looksLikeWrite, codeLines };
+module.exports = { SCRIPTS, commit, lines, tempRoot, setup, ctx, looksLikeWrite, codeLines };

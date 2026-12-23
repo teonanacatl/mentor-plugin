@@ -4,9 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { setup, commit, lines, ctx, codeLines } = require('./helpers');
+const { tempRoot, setup, commit, lines, ctx, codeLines } = require('./helpers');
 
 test('whats-new is logged and gets the journal path', () => {
   const s = setup();
@@ -59,7 +58,7 @@ test('due repetition items are counted at session start and in the review', () =
 });
 
 test('events carry a project id; same folder names are told apart; old events are pruned', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mentor-test-'));
+  const root = tempRoot();
   const mk = (sub) => {
     fs.mkdirSync(path.join(root, sub));
     return setup({ root: path.join(root, sub) });
