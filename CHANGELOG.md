@@ -36,6 +36,8 @@ not be compared with later data.
 - `/mentor:done` and `/mentor:task` during a pause no longer count the work of that pause as
   yours, and a task opened in a pause does not inherit what was written before it.
 - `/mentor:done` records the highest hint level of the task, not the one after `/mentor:hint reset`.
+- A task that is open while the plugin updates is measured from the update on: lines counted by an
+  older version cannot be compared.
 - Rewritten lines count as changed lines; before, 30 rewritten lines counted as one or none.
 - One false block per stop: `/mentor:wrong` cannot be repeated for free passes.
 - `/mentor:task` with the title of the open task updates it. With another title, the open task is

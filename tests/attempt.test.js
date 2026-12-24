@@ -168,3 +168,27 @@ test('a very dirty tree keeps the state file small', () => {
   s.append('dump-39.txt', lines(3, 'more'));
   assert.strictEqual(s.prompt('napisz resztę').code, 0, 'files past the limit are still compared by their line count');
 });
+
+test('a task from an older version is measured from the update on, whichever prompt comes first', () => {
+  // Versions before 0.7.4 hashed the lines in another way: their pictures cannot be compared.
+  const old = (b) => ({ ...b, v: 2, files: Object.fromEntries(Object.entries(b.files).map(([f, x]) => [f, { h: 'old', n: x.n }])) });
+  const outdated = () => {
+    const s = setup();
+    for (const f of ['a.js', 'b.js', 'c.js']) s.append(f, lines(6, 'before the task'));
+    s.prompt('/mentor:task parser');
+    const st = s.state();
+    st.task.baseline = old(st.task.baseline);
+    st.task.attemptBaseline = st.task.baseline;
+    for (const x of Object.values(st.sessions)) x.baseline = old(x.baseline);
+    s.writeState(st);
+    return s;
+  };
+  assert.strictEqual(outdated().prompt('napisz to').code, 2, 'nothing was written since');
+  const command = outdated();
+  command.append('app.js', lines(4, 'mine'));
+  command.prompt('/mentor:hint');
+  assert.strictEqual(command.prompt('napisz to').code, 2, 'the start of the count is the first prompt');
+  command.append('app.js', lines(4, 'mine, later'));
+  assert.strictEqual(command.prompt('napisz to').code, 0);
+  assert.doesNotMatch(ctx(outdated().prompt('/mentor:done')), /a\.js \|/, 'changes from before the task are not reviewed');
+});

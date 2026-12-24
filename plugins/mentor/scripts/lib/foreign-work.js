@@ -101,6 +101,21 @@ function endExplain(proj, cfg, task) {
   return lines;
 }
 
+// Pictures taken by an older version cannot be compared with new ones: the task, explain mode and
+// the pause are measured from now on. Without it every file would count as changed.
+function renewBaselines(proj, cfg, state) {
+  const { task, pause } = state;
+  const outdated = (owner, key) => Boolean(owner && owner[key]) && !isCurrent(owner[key]);
+  const noStart = Boolean(task) && !isCurrent(task.baseline);
+  if (!proj.git || !(noStart || outdated(task, 'attemptBaseline') || outdated(task, 'explainBaseline') || outdated(pause, 'baseline'))) return false;
+  const fresh = compact(snapshot(lastTree(proj, state) || proj, cfg));
+  if (noStart) task.baseline = fresh;
+  for (const [owner, key] of [[task, 'attemptBaseline'], [task, 'explainBaseline'], [pause, 'baseline']]) {
+    if (outdated(owner, key)) owner[key] = fresh;
+  }
+  return true;
+}
+
 const hasMoved = (proj, state) => proj.git && treeName(proj) !== state.tree;
 
 // The project in the working tree the state was last measured in; null when that tree is gone.
@@ -163,5 +178,5 @@ function touchTask(task, paused, now = Date.now()) {
 }
 
 module.exports = {
-  IDLE_MS, startPause, settlePause, endPause, startExplain, endExplain, hasMoved, followTree, expirePause, touchTask,
+  IDLE_MS, startPause, settlePause, endPause, startExplain, endExplain, renewBaselines, hasMoved, followTree, expirePause, touchTask,
 };

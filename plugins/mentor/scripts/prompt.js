@@ -55,7 +55,11 @@ function main() {
   const state = lib.loadState(proj);
   const now = Date.now();
   const ctx = { cfg, proj, state, input, now };
-  let changed = lib.isEnabled(cfg, proj, state) && lib.followTree(proj, cfg, state, input.session_id, now);
+  let changed = false;
+  if (lib.isEnabled(cfg, proj, state)) {
+    changed = lib.renewBaselines(proj, cfg, state);
+    changed = lib.followTree(proj, cfg, state, input.session_id, now) || changed;
+  }
   if (changed) lib.saveState(proj, state);
   changed = lib.expirePause(proj, state, cfg) || changed;
   const expiredCheckpoint = state.checkpoint && state.checkpoint.topic;
@@ -81,7 +85,6 @@ function main() {
   const task = state.task;
   if (task) {
     if (!automatic) lib.touchTask(task, paused, now);
-    if (!lib.isCurrent(task.baseline)) task.baseline = lib.compact(lib.snapshot(proj, cfg)); // task from an older version
     changed = true;
   }
   if (proj.git && !lib.hasSessionBaseline(state, input.session_id)) {

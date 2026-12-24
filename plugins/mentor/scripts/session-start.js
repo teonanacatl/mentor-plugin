@@ -18,7 +18,8 @@ try {
     lib.logError('prune', err);
   }
   const enabled = lib.isEnabled(cfg, proj, state);
-  let changed = enabled && lib.followTree(proj, cfg, state, input.session_id);
+  let changed = enabled && lib.renewBaselines(proj, cfg, state);
+  changed = (enabled && lib.followTree(proj, cfg, state, input.session_id)) || changed;
   changed = lib.expirePause(proj, state, cfg) || changed;
   changed = lib.expireCheckpoint(proj, state) || changed;
   if (enabled && proj.git && !lib.hasSessionBaseline(state, input.session_id)) {
