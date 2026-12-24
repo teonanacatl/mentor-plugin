@@ -35,7 +35,7 @@ test('a learning scope: the user writes the --mine part, Claude may write the re
   s.append('app.js', lines(5, 'claude wiring'));
   const done = ctx(s.prompt('/mentor:done'));
   assert.match(done, /src\/parser\/header\.ts \| \+5 -0 \(new, untracked\) \(the user's scope\)/);
-  assert.match(done, /app\.js \| \+5 -0 \(outside the user's scope: may be Claude's\)/);
+  assert.match(done, /app\.js \| \+5 -0 \(outside the user's scope: may be the assistant's\)/);
   assert.match(fs.readFileSync(path.join(s.data, 'LEARNING.md'), 'utf8'), /my part: src\/parser\/\*\*/);
 });
 

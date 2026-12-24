@@ -63,7 +63,7 @@ test('explain mode: per task only, its code counted apart and kept out of the tr
   assert.strictEqual(s.prompt('napisz resztę').code, 2, 'Claude\'s 40 lines are not the user\'s attempt');
   const done = s.prompt('/mentor:done');
   assert.match(done.json.systemMessage, /40 linii z trybu explain/);
-  assert.match(ctx(done), /parser\.js .*\(written in explain mode: Claude's code\)/);
+  assert.match(ctx(done), /parser\.js .*\(written in explain mode: the assistant's code\)/);
   assert.match(ctx(done), /record the answers as `- check: ok\|miss <topic>`/);
 
   s.prompt('/mentor:task drugi parser #parsing --mode explain');

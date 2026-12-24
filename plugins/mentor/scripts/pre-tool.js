@@ -92,7 +92,7 @@ function isLastingInstruction(file, cwd) {
 }
 
 // Checked with quoted strings removed, so `jq 'select(.n > 0)'` or `node -e "a > 0"` is not a redirect.
-const REDIRECT = /(^|[^0-9&<>=\-])>(>|\|)?\s*[^\s&|>]/;
+const REDIRECT = /(^|[^0-9&<>=-])>(>|\|)?\s*[^\s&|>]/;
 const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
 const FLAG_WRITE = /(^|\s)--(write|fix)\b/;
 

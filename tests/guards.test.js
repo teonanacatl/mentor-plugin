@@ -198,7 +198,7 @@ test('lasting instructions written during a pause are logged for the review', ()
   assert.strictEqual(s.tool('Write', { file_path: path.join(s.repo, '.claude', 'agents', 'coder.md'), content: 'x' }).stdout, '');
   assert.strictEqual(s.tool('Write', { file_path: path.join(s.repo, 'app.js'), content: 'x' }).stdout, '');
   assert.strictEqual(s.events().filter((e) => e.type === 'persist_write').length, 2);
-  assert.match(ctx(s.prompt('/mentor:review-week')), /lasting instructions for Claude written during pauses: 2/);
+  assert.match(ctx(s.prompt('/mentor:review-week')), /lasting instructions for the assistant written during pauses: 2/);
 });
 
 test('a broken edit hook fails closed, reads still pass', () => {

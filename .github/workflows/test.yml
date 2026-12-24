@@ -35,6 +35,7 @@ jobs:
       - run: node scripts/check-version.js "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - run: npm ci --ignore-scripts && npm run lint
       - run: npm install -g @anthropic-ai/claude-code@2.1.288  # pinned: bump on purpose, not by surprise
       - run: npm run validate
       # The one eval case that needs no model call: the hook stops the prompt before Claude sees it.

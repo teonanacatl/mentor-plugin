@@ -4,7 +4,6 @@
 // to the weekly review. It never blocks.
 
 const fs = require('fs');
-const path = require('path');
 const lib = require('./lib');
 
 const TRANSCRIPT_TAIL = 1024 * 1024;

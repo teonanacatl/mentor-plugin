@@ -85,7 +85,7 @@ test('done shows new files with their content, commits, and leaves lock files ou
   assert.match(text, /app\.js \| \+1 -0/);
   assert.match(text, /feature\.js \| \+3 -0 \(new, untracked\)/);
   assert.match(text, /\+const committed = 1;/);
-  assert.match(text, /\+export function feature\(\) \{\n\+  return 42;/);
+  assert.match(text, /\+export function feature\(\) \{\n\+ {2}return 42;/);
   assert.match(text, /git status --short:\n.*\?\? feature\.js/s);
   assert.match(text, /commits during the task included/);
   assert.doesNotMatch(text, /lockfileVersion/);

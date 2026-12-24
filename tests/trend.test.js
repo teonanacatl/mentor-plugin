@@ -61,7 +61,7 @@ test('comprehension checks recorded in the journal are summed per topic', () => 
   const s = setup();
   fs.mkdirSync(s.data, { recursive: true });
   fs.writeFileSync(path.join(s.data, 'LEARNING.md'), '- check: ok rxjs\n- check: miss rxjs\n- check: ok rxjs\n- check: ok di\n');
-  assert.match(ctx(s.prompt('/mentor:review-week')), /understanding of code Claude wrote.*rxjs: 2 ok, 1 missed; di: 1 ok, 0 missed/);
+  assert.match(ctx(s.prompt('/mentor:review-week')), /understanding of code the assistant wrote.*rxjs: 2 ok, 1 missed; di: 1 ok, 0 missed/);
 });
 
 test('the help each topic needs is shown task by task; transfer tasks are measured', () => {
