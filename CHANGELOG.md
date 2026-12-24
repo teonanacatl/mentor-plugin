@@ -1,0 +1,50 @@
+# Changelog
+
+Versions follow the `version` field of `plugins/mentor/.claude-plugin/plugin.json`. Earlier
+versions are described in the git history.
+
+## 0.7.4 (2026-12-24)
+
+Fixes only. The measures of 0.7.3 were wrong in several paths, so data collected with it should
+not be compared with later data.
+
+### Measures
+
+- `/mentor:done` and `/mentor:task` during a pause no longer count the work of that pause as
+  yours, and a task opened in a pause does not inherit what was written before it.
+- `/mentor:done` records the highest hint level of the task, not the one after `/mentor:hint reset`.
+- Rewritten lines count as changed lines; before, 30 rewritten lines counted as one or none.
+- One false block per stop: `/mentor:wrong` cannot be repeated for free passes.
+- `/mentor:task` with the title of the open task updates it. With another title, the open task is
+  recorded as abandoned instead of vanishing.
+- Code written in explain mode is no longer logged as code in chat, and a pause during explain
+  mode does not count the same lines twice.
+- Results of tasks and checkpoints outlive `keep_days`, without titles and notes.
+- The topic profile keeps names with parentheses and follows the newest entry of a topic.
+
+### Compatibility
+
+- Context added by the hooks stays under the 10,000 character limit, so the review of a large
+  change is no longer cut to a preview: instructions first, then your scope, then the rest by name.
+- Subagent reports, messages from other sessions and app events are not gated and add no work time.
+- Pasted blocks do not trigger the gate, and commands are recognised behind editor context.
+- The state follows a session into a git worktree of the same repository.
+- The output style takes the path of the journal from the `[mentor]` line, so check questions are
+  recorded, and says when the hooks are not running.
+
+### Privacy and guards
+
+- `/mentor:forget text` also removes titles, reasons, notes, file names and scopes.
+- `errors.log` has a size limit and is covered by `/mentor:forget`.
+- Paths such as `/c/Users/...` in Git Bash are recognised, `.md` files in a memory folder set with
+  `autoMemoryDirectory` can be written, `--mine .` means the whole repository and `{a,b}` works.
+- The gate lets through requests for something that is not code: an explanation, a commit, a
+  branch, a summary, a quiz, a study plan. It is off while a checkpoint runs.
+- The shell guard no longer asks about `git merge-base`, commit messages or search patterns.
+
+### Robustness
+
+- A state file held open by another program on Windows no longer loses the new state.
+- A lock that cannot be removed and very long prompts no longer hold up a prompt.
+- `diff.mnemonicPrefix` and `diff.noprefix` in the git configuration do not break the scope.
+- An unknown `--mode` is reported.

@@ -340,7 +340,7 @@ from the conversation and goes one level up, or takes the level you give (`/ment
 
 ## Development
 
-CI runs the hook tests on Linux, macOS and Windows with Node 20 and 22, then, with a pinned
+CI runs the hook tests on Linux, macOS and Windows with Node 22, 24 and 26, then, with a pinned
 Claude Code version, `claude plugin validate --strict` on both manifests and the eval case that
 needs no model call. The model cases need credentials and run locally.
 
