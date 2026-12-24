@@ -56,3 +56,15 @@ test('orders for code still stop when they mention such a word or come next to i
     assert.strictEqual(s.prompt(p).code, 2, `should stop: ${p}`);
   }
 });
+
+test('adding a summary, a quiz or questions to the app is an order for code', () => {
+  const s = setup();
+  for (const p of ['dodaj podsumowanie koszyka', 'add a quiz to the lesson page', 'build a summary of the cart',
+    'dodaj pytania do formularza', 'możesz dodać podsumowanie zamówienia?', 'add an explanation under the field']) {
+    assert.strictEqual(s.prompt(p).code, 2, `should stop: ${p}`);
+  }
+  for (const p of ['dodaj podsumowanie do dziennika', 'add a summary to the learning journal', 'add an explanation of why this fails',
+    'Dodaj wyjaśnienie, dlaczego to działa', 'dodaj commit', 'add a commit for this']) {
+    assert.strictEqual(s.prompt(p).code, 0, `should pass: ${p}`);
+  }
+});

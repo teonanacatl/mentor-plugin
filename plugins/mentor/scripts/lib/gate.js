@@ -44,8 +44,9 @@ const ruleAt = (text) => (GATE_RULES.find(([, pattern]) => new RegExp(`^(?:${pat
 // right after the verb. A closed list on purpose: whatever is not on it still stops.
 const FILL = '(mi|nam|me|us|prosz[eę]|please|jeszcze|teraz|now|do|w|na|the|a|an|my|our|new|short|brief|quick|small|' +
   'm[oó]j|moj[aąeę]|moje|now[aąeęy]|kr[oó]tk\\p{L}+|kr[oó]tko|zwi[eę][zź]\\p{L}+|szybk\\p{L}+|ma[lł][aąeęy])';
+const TEXT_NOUN = '(summary|podsumowani\\p{L}+|streszczeni\\p{L}+|explanation|wyja[sś]nieni\\p{L}+|quiz\\p{L}*|pyta(nie|nia|[nń]))';
 const NOT_CODE_NOUN = '(commit\\p{L}*|prs?|pull\\s+requests?|branch\\p{L}*|ga[lł][aą][zź]|ga[lł][eę]zi\\p{L}*|' +
-  'summary|podsumowani\\p{L}+|streszczeni\\p{L}+|explanation|wyja[sś]nieni\\p{L}+|quiz\\p{L}*|pyta(nie|nia|[nń])|' +
+  `${TEXT_NOUN}|` +
   '(learning\\s+)?journal|dziennik\\p{L}*|rozumowani\\p{L}+|wiedz[eęyaą]|' +
   'list\\s+of\\s+(the\\s+)?(files|questions|topics|steps|places)|list[eę]\\s+(plik|pyta|temat|krok|miejsc)\\p{L}*|' +
   `plan(?=\\s*([.,;:!?]|$)|\\s+(nauki|pracy|dzia[lł]ania|na|for|of)${E}))`;
@@ -62,7 +63,14 @@ const BUILD_IT = /^build\s+(the|this|my)$/i; // compiling, not writing
 const PROJECT = new RegExp(`^\\s+(project|solution|repo|image|docs)${E}(?!\\s+${CODE_NOUN})`, 'iu');
 // "Implement the quiz" is about code whatever the noun is.
 const CODE_VERB = /^(implement|refactor|rewrite|code|convert|zaimplementuj|zakoduj|zrefaktor)/iu;
-const isNotCode = (verb, after) => (NOT_CODE.test(after) && !CODE_VERB.test(verb)) || (EXPLAIN_VERB.test(verb) && EXPLAIN.test(after)) ||
+// "Add a quiz to the lesson page" is a feature; "add a summary to the journal" and "dodaj
+// wyjaśnienie, skąd…" are texts.
+const ADD_VERB = /^(add|build)(?!\p{L})|(dodaj|dopisz|doda[cć]|dopisa[cć])$/iu;
+const FEATURE = new RegExp(`^([\\s,:]+${FILL}${E})*[\\s,:]+${TEXT_NOUN}${E}(?!\\s*([.,;:!?]|$)|` +
+  `\\s+((of|about|o)\\s+)?(what|why|how|where|co|jak|dlaczego|czemu|sk[aą]d)${E}|` +
+  '\\s+(to|do)\\s+((the|my|our|learning|mojego)\\s+)*(journal|dziennik))', 'iu');
+const isNotCode = (verb, after) =>
+  (NOT_CODE.test(after) && !CODE_VERB.test(verb) && !(ADD_VERB.test(verb) && FEATURE.test(after))) || (EXPLAIN_VERB.test(verb) && EXPLAIN.test(after)) ||
   (BUILD_IT.test(verb) && PROJECT.test(after));
 
 // Messages that arrive as prompts although nobody typed them: subagent reports, notes from other
