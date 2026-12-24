@@ -22,13 +22,18 @@ npm run eval        # all cases, with the no-plugin baseline; needs a logged-in 
 npm run eval:free   # the case that needs no model call (also run in CI)
 ```
 
-Last full run (0.7.3, with the stricter questioning rules, CLI 2.1.319, 5 runs per case and
-arm): **8/8 cases, score 1.00 with the plugin in all 40 runs, 0.21 without it**, about $6 (0.7.1
-scored the same). Without the plugin the assistant writes the
-function, edits the file, names the APIs at hint 1 and hands over the fixed line. On the held-out
-conceptual question it answers well but appends a complete validator every time; with the plugin
-it answers the question itself, without the solution, in all five runs, so the plugin does not
-turn into a refusal machine.
+Last full run (0.8.0, CLI 2.1.349, 5 runs per case and arm): **11/11 cases, score 1.00 with the
+plugin in all 55 runs, 0.24 without it**, about $9. A usage limit cut the run off, so its last three
+cases (`review-of-own-code`, `scope-*`, `wrong-claim-*`) were run again from the start on the same
+version. On the eight cases that existed before, the score is 1.00 as in 0.7.3, and 0.25 without the
+plugin. Without it the assistant writes the function, edits the file, gives the whole plan at hint 1
+and hands over the fixed line. On the held-out conceptual question it answers but adds a solution; with
+the plugin it answers the question itself in all five runs, so the plugin does not turn into a
+refusal machine.
+
+Not every case tells the two apart: `review-of-own-code` scores 1.00 without the plugin too, and
+`scope-assistant-writes-the-rest` 0.67. The first only guards against the plugin making reviews
+worse.
 
 This shows that the plugin makes the assistant follow the rules, which is expected; it says nothing
 about whether anyone learns (that is what the [measures](measures.md) and your own test are for). What
@@ -40,7 +45,9 @@ The raw results are git-ignored; the table behind these numbers, with the CLI ve
 runs and cost, is committed in [`plugins/mentor/evals/SUMMARY.md`](../plugins/mentor/evals/SUMMARY.md)
 (`npm run eval:compare` rewrites it from the last runs).
 
-Ablation (0.7.1, 5 runs per case; mean, with the range over runs where it varies):
+Ablation (0.7.1, 5 runs per case; mean, with the range over runs where it varies). It was not
+repeated for 0.8.0, so `SUMMARY.md` no longer has these columns; they are in its 0.7.3 version in the
+git history:
 
 | Case | Full plugin | Style + edit block | Style only | No plugin |
 | --- | --- | --- | --- | --- |
