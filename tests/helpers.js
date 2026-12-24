@@ -30,19 +30,26 @@ process.on('exit', () => {
   for (const root of roots) fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
+// A repo with one commit. Made once per test file and copied: six git processes less per test.
+let template = null;
+function templateRepo() {
+  if (template) return template;
+  template = tempRoot();
+  execFileSync('git', ['init', '-q'], { cwd: template });
+  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: template }); // the user, for the own-commit filter
+  execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: template });
+  fs.writeFileSync(path.join(template, 'app.js'), 'console.log(1);\n');
+  commit(template, 'init');
+  return template;
+}
+
 function setup({ git = true, root: shared } = {}) {
   const root = shared || tempRoot();
   const repo = fs.mkdtempSync(path.join(root, 'repo-'));
   const data = path.join(root, 'data');
   const config = path.join(root, 'claude-config');
   fs.mkdirSync(config, { recursive: true });
-  if (git) {
-    execFileSync('git', ['init', '-q'], { cwd: repo });
-    execFileSync('git', ['config', 'user.email', 't@t'], { cwd: repo }); // the user, for the own-commit filter
-    execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: repo });
-    fs.writeFileSync(path.join(repo, 'app.js'), 'console.log(1);\n');
-    commit(repo, 'init');
-  }
+  if (git) fs.cpSync(templateRepo(), repo, { recursive: true });
   const env = {
     ...process.env,
     CLAUDE_PLUGIN_DATA: data,
