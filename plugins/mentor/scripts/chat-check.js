@@ -4,7 +4,6 @@
 // to the weekly review. It never blocks.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const lib = require('./lib');
 
@@ -77,19 +76,9 @@ const codeLines = (text) => codeBlockLines(text).length;
 function newCodeLines(proj, lines) {
   const candidates = [...new Set(lines.map((l) => l.trim()).filter((l) => l.replace(/\s/g, '').length >= 4))];
   if (!candidates.length || !proj.git) return candidates.length;
-  const patterns = path.join(os.tmpdir(), `mentor-grep-${process.pid}.txt`);
-  let found = new Set();
-  try {
-    fs.writeFileSync(patterns, candidates.join('\n') + '\n');
-    const out = lib.gitTry(proj.dir, ['grep', '-h', '-o', '-I', '-F', '--untracked', '-f', patterns]);
-    found = new Set(out.split('\n').map((l) => l.trim()));
-  } finally {
-    try {
-      fs.unlinkSync(patterns);
-    } catch {
-      // already gone
-    }
-  }
+  // The patterns go in on stdin: code from the conversation is not written to disk.
+  const out = lib.gitTry(proj.dir, ['grep', '-h', '-o', '-I', '-F', '--untracked', '-f', '-'], candidates.join('\n') + '\n');
+  const found = new Set(out.split('\n').map((l) => l.trim()));
   return candidates.filter((l) => !found.has(l)).length;
 }
 

@@ -26,6 +26,7 @@ const CONTEXT_LIMIT = 9500;
 const MAX_UNTRACKED_BYTES = 512 * 1024;
 const SESSIONS_KEPT = 5;
 const TREES_KEPT = 4;
+const MAX_ERROR_BYTES = 256 * 1024;
 // From this pause of the day on, /mentor:off wants a longer reason.
 const PAUSES_BEFORE_LONG_REASON = 2;
 const LONG_REASON = 40;
@@ -77,8 +78,9 @@ const EVENT_V = 2;
 // What the skill trend is made of. These outlive keep_days, but only as topics, dates and numbers.
 const RESULT_TYPES = ['task_done', 'checkpoint_done'];
 const RESULT_TEXT = ['title', 'learned', 'scope'];
-// Fields of events that may hold the user's text (prompts, commands, hypotheses).
-const TEXT_FIELDS = ['prompt', 'text', 'arg', 'command', 'target', 'why'];
+// Fields of events that may hold the user's text: prompts, commands and hypotheses (kept only with
+// log_text), titles, reasons and notes the review shows, names of files.
+const TEXT_FIELDS = ['prompt', 'text', 'arg', 'command', 'target', 'why', 'title', 'task', 'reason', 'learned', 'file', 'scope'];
 
 // Generated files, lock files and build output do not count as the user's attempt and stay out of
 // the review diff. gitignore-like: a leading "/" (or a slash inside) anchors at the repo root, so
@@ -210,7 +212,7 @@ const MESSAGES = {
     hintSet: '🧭 Podpowiedź ustawiona na {n}/{max} · {name}',
     hintReset: '🧭 Drabina od zera.',
     forgotten: '🧭 Log: usunięto {n} zdarzeń.',
-    forgottenText: '🧭 Log: usunięto treść z {n} zdarzeń (zostały typy, czasy i liczby).',
+    forgottenText: '🧭 Log: usunięto treść z {n} zdarzeń (zostały typy, czasy, liczby, tematy i nazwy repo).',
     forgetUsage: '🧭 /mentor:forget all | /mentor:forget <dni> (starsze niż N dni) | /mentor:forget text (sama treść).',
     whySession: 'Od początku tej sesji w kodzie zmieniło się {n} z wymaganych {need} linii (pliki generowane i lockfile się nie liczą).',
     offNeedsReason: '🧭 Mentor: podaj powód przerwy, np. /mentor:off pilny hotfix. Powód trafia do przeglądu tygodnia.',
@@ -271,7 +273,7 @@ const MESSAGES = {
     hintSet: '🧭 Hint set to {n}/{max} · {name}',
     hintReset: '🧭 The ladder starts from zero.',
     forgotten: '🧭 Log: {n} events removed.',
-    forgottenText: '🧭 Log: text removed from {n} events (types, times and counts stay).',
+    forgottenText: '🧭 Log: text removed from {n} events (types, times, numbers, topics and repo names stay).',
     forgetUsage: '🧭 /mentor:forget all | /mentor:forget <days> (older than N days) | /mentor:forget text (only the text).',
     whySession: 'Since this session started, {n} of the required {need} lines of code have changed (generated files and lock files do not count).',
     offNeedsReason: '🧭 Mentor: give a reason for the pause, e.g. /mentor:off urgent hotfix. It shows up in the weekly review.',
@@ -426,9 +428,9 @@ function sha1(data) {
 }
 
 // quotePath=false keeps non-ASCII file names readable instead of octal escapes.
-function git(dir, args) {
+function git(dir, args, input) {
   return execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
-    cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+    cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
   });
 }
 
@@ -601,6 +603,7 @@ function logEvent(proj, type, data = {}) {
 
 // /mentor:forget: drops every event, events older than `days`, or only the user's text in them.
 function forgetEvents(what, now = Date.now()) {
+  if (what === 'all' || what === 'text') fs.rmSync(ERROR_FILE, { force: true }); // an error may quote the input
   if (!fs.existsSync(EVENTS_FILE)) return 0;
   const lines = fs.readFileSync(EVENTS_FILE, 'utf8').split('\n').filter((l) => l.trim());
   let kept = lines;
@@ -614,11 +617,9 @@ function forgetEvents(what, now = Date.now()) {
         const e = JSON.parse(l);
         let touched = false;
         for (const f of TEXT_FIELDS) {
-          if (typeof e[f] === 'string') {
-            e[f + 'Chars'] = e[f].length;
-            delete e[f];
-            touched = true;
-          }
+          if (!e[f]) continue;
+          delete e[f];
+          touched = true;
         }
         if (touched) n++;
         return JSON.stringify(e);
@@ -647,6 +648,9 @@ function forgetEvents(what, now = Date.now()) {
 function logError(where, err) {
   try {
     ensureDir();
+    if (fs.existsSync(ERROR_FILE) && fs.statSync(ERROR_FILE).size > MAX_ERROR_BYTES) {
+      fs.writeFileSync(ERROR_FILE, fs.readFileSync(ERROR_FILE, 'utf8').slice(-MAX_ERROR_BYTES / 2).replace(/^.*\n/, ''));
+    }
     fs.appendFileSync(ERROR_FILE, `${new Date().toISOString()} ${where}: ${err && err.stack ? err.stack : err}\n`);
   } catch {
     // nothing left to report to
@@ -909,9 +913,9 @@ function headCommit(dir) {
   }
 }
 
-function gitTry(dir, args) {
+function gitTry(dir, args, input) {
   try {
-    return git(dir, args);
+    return git(dir, args, input);
   } catch {
     return '';
   }
@@ -1435,11 +1439,11 @@ function stats(days, room = CONTEXT_LIMIT) {
   ];
   const at = (e) => localDateTime(Date.parse(e.ts));
   const left = room - lines.join('\n').length - 200; // for the lists below, the headings included
-  if (pauses.length) lines.push(newestThatFit(pauses.map((p) => `  - ${at(p)} [${label(p)}] ${shorten(p.reason)}`), left * 0.35));
+  if (pauses.length) lines.push(newestThatFit(pauses.map((p) => `  - ${at(p)} [${label(p)}] ${shorten(p.reason || '(text removed)')}`), left * 0.35));
   const persist = events.filter((e) => e.type === 'persist_write');
   if (persist.length) {
     lines.push(`- files with lasting instructions for Claude written during pauses: ${persist.length}`);
-    lines.push(newestThatFit(persist.map((p) => `  - ${at(p)} [${label(p)}] ${p.tool} ${p.file}`), left * 0.15));
+    lines.push(newestThatFit(persist.map((p) => `  - ${at(p)} [${label(p)}] ${p.tool} ${p.file || '(name removed)'}`), left * 0.15));
   }
   if (done.length) {
     lines.push('- closed tasks:', newestThatFit(done.map((d) =>

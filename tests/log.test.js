@@ -125,12 +125,61 @@ test('the log keeps no user text by default; log_text keeps it; /mentor:forget c
   s.prompt('/mentor:try druga hipoteza: suma kontrolna liczona od złego offsetu');
   assert.match(s.events().filter((e) => e.type === 'try').pop().text, /suma kontrolna/);
 
-  assert.match(s.prompt('/mentor:forget text').json.systemMessage, /usunięto treść z 1 zdarzeń/);
+  assert.match(s.prompt('/mentor:forget text').json.systemMessage, /usunięto treść z 3 zdarzeń/);
   assert.doesNotMatch(fs.readFileSync(path.join(s.data, 'events.jsonl'), 'utf8'), /suma kontrolna/);
   assert.match(s.prompt('/mentor:forget all').json.systemMessage, /usunięto \d+ zdarzeń/);
   events = fs.readFileSync(path.join(s.data, 'events.jsonl'), 'utf8').trim().split('\n').filter(Boolean);
   assert.ok(events.length <= 1, 'only what came after the forget');
   assert.match(s.prompt('/mentor:forget cokolwiek').json.systemMessage, /forget all/);
+});
+
+test('/mentor:forget text removes everything the user typed, also titles, reasons and notes', () => {
+  const s = setup();
+  s.prompt('/mentor:task Poufny-parser #protokoły --mine src/poufne/**');
+  s.prompt('/mentor:off poufny powód przerwy');
+  s.decision('Write', { file_path: path.join(s.repo, '.claude', 'rules', 'poufne.md') });
+  s.prompt('/mentor:on');
+  s.prompt('/mentor:done poufna notatka z zadania');
+  s.prompt('/mentor:task Poufne drugie zadanie');
+  s.prompt('/mentor:task Trzecie zadanie');
+  assert.match(fs.readFileSync(path.join(s.data, 'events.jsonl'), 'utf8'), /poufn/i);
+  fs.writeFileSync(path.join(s.data, 'errors.log'), 'SyntaxError: poufne\n');
+
+  const msg = s.prompt('/mentor:forget text').json.systemMessage;
+  assert.match(msg, /zostały typy, czasy, liczby, tematy i nazwy repo/);
+  assert.doesNotMatch(fs.readFileSync(path.join(s.data, 'events.jsonl'), 'utf8'), /poufn|Trzecie/i);
+  assert.ok(!fs.existsSync(path.join(s.data, 'errors.log')), 'an error may quote the input');
+  const review = ctx(s.prompt('/mentor:review-week'));
+  assert.match(review, /pauses \(\/mentor:off\): 1\n {2}- .* \(text removed\)/);
+  assert.match(review, /protokoły: 0/, 'topics and numbers are still there');
+  assert.doesNotMatch(review, /undefined/);
+});
+
+test('errors.log does not grow without a limit', () => {
+  const s = setup();
+  fs.mkdirSync(s.data, { recursive: true });
+  const log = path.join(s.data, 'errors.log');
+  fs.writeFileSync(log, 'old line\n'.repeat(60000));
+  fs.writeFileSync(path.join(s.data, 'state'), 'not a directory'); // every hook fails to save its state
+  s.prompt('/mentor:task parser');
+  assert.ok(fs.statSync(log).size < 300000, `${fs.statSync(log).size} bytes`);
+  assert.match(fs.readFileSync(log, 'utf8'), /prompt: Error: /, 'the newest error is there');
+});
+
+test('code from the chat is not written to a temporary file', () => {
+  const s = setup();
+  const temp = path.join(s.root, 'temp');
+  fs.mkdirSync(temp);
+  Object.assign(s.env, { TEMP: temp, TMP: temp, TMPDIR: temp });
+  const seen = [];
+  const watcher = fs.watch(temp, (event, file) => seen.push(file));
+  s.append('app.js', lines(20, 'quoted from the repo'));
+  s.stop({ last_assistant_message: '```js\n' + lines(20, 'quoted from the repo') + '```' });
+  assert.ok(!fs.existsSync(path.join(s.data, 'events.jsonl')) || !s.events().some((e) => e.type === 'code_in_chat'), 'a quote');
+  return new Promise((resolve) => setTimeout(resolve, 200)).then(() => {
+    watcher.close();
+    assert.deepStrictEqual(seen, []);
+  });
 });
 
 test('code in chat is expected in explain mode and not logged there', () => {
