@@ -92,15 +92,24 @@ function inScope(scope, rel) {
   });
 }
 
+const repoFiles = (proj) => gitTry(proj.dir, ['ls-files', '-co', '--exclude-standard', '-z']).split('\0').filter(Boolean);
+
+// How many files of the repo the scope covers, so a pattern too wide or too narrow is seen at once.
+function scopeSize(proj, scope) {
+  if (!proj.git || !scope || !scope.length) return null;
+  const files = repoFiles(proj);
+  return { mine: files.filter((f) => inScope(scope, f)).length, all: files.length };
+}
+
 // Scope patterns that match no file in the repo: most likely a typo, which would silently hand
 // the real code to the assistant.
 function unmatchedScope(proj, scope) {
   if (!proj.git || !scope || !scope.length) return [];
-  const files = gitTry(proj.dir, ['ls-files', '-co', '--exclude-standard', '-z']).split('\0').filter(Boolean);
+  const files = repoFiles(proj);
   return scope.filter((g) => !files.some((f) => inScope([g], f)));
 }
 
 // The fixed beginning of each glob (`src/parser/**` → `src/parser`), for spotting it in a command.
 const scopePrefixes = (scope) => (scope || []).map((g) => g.split(/[*?[]/)[0].replace(/\/$/, '')).filter(Boolean);
 
-module.exports = { inferMode, parseTaskArgs, inScope, unmatchedScope, scopePrefixes };
+module.exports = { inferMode, parseTaskArgs, inScope, unmatchedScope, scopeSize, scopePrefixes };

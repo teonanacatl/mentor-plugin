@@ -87,3 +87,11 @@ test('--mine takes the whole repo as "." and alternatives in braces', () => {
   assert.strictEqual(s.decision('Edit', { file_path: path.join(s.repo, 'src', 'stream', 'a.ts') }), 'deny');
   assert.strictEqual(s.decision('Edit', { file_path: path.join(s.repo, 'src', 'util', 'a.ts') }), 'none');
 });
+
+test('/mentor:task --mine says how many files the scope covers', () => {
+  const s = setup();
+  fs.mkdirSync(path.join(s.repo, 'src'));
+  for (const f of ['a.js', 'b.js', 'c.css']) fs.writeFileSync(path.join(s.repo, 'src', f), lines(1));
+  assert.match(s.prompt('/mentor:task parser --mine src/*.js').json.systemMessage, /pliki w Twojej części: 2 z 4/);
+  assert.match(s.prompt('/mentor:task parser --mine .').json.systemMessage, /pliki w Twojej części: 4 z 4/);
+});

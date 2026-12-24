@@ -99,12 +99,14 @@ function task(ctx, args) {
   save();
   const t = state.task;
   const unmatched = lib.unmatchedScope(proj, t.scope);
+  const size = lib.scopeSize(proj, t.scope);
   const notes = [
     lib.t(cfg, update ? 'taskUpdated' : 'taskStarted', { task: t.title, n: t.hint }),
     left ? lib.t(cfg, 'taskAbandoned', { task: left.title, n: highestHint(left) }) : '',
     lib.t(cfg, t.modeInferred ? 'taskModeInferred' : 'taskMode', { mode: t.mode }),
     opts.badMode ? lib.t(cfg, 'taskBadMode', { mode: opts.badMode, modes: lib.MODES.join(', ') }) : '',
     t.scope ? lib.t(cfg, 'taskScope', { scope: t.scope.join(', ') }) : '',
+    size ? lib.t(cfg, 'taskScopeSize', size) : '',
     unmatched.length ? lib.t(cfg, 'taskScopeNoMatch', { scope: unmatched.join(', ') }) : '',
     t.topics ? lib.t(cfg, 'taskTopics', { topics: t.topics.join(', ') }) : '',
     // Without a topic and a scope the task feeds no trend: a ready line to copy.
@@ -112,7 +114,7 @@ function task(ctx, args) {
   ].filter(Boolean);
   return context(`[mentor] ${update ? 'Task updated' : 'New task started'}: "${t.title}". Hint level ${t.hint}/${lib.MAX_HINT}. Mode: ${t.mode}` +
     (t.modeInferred ? ' (read from the title; the user can change it with /mentor:mode)' : '') + '.' +
-    (t.scope ? ` The user's scope: ${t.scope.join(', ')}.` : '') +
+    (t.scope ? ` The user's scope: ${t.scope.join(', ')}${size ? ` (${size.mine} of ${size.all} files)` : ''}.` : '') +
     (unmatched.length ? ` Warning: ${unmatched.join(', ')} matches no file in the repo; tell the user it may be a typo.` : '') +
     (!t.topics && !t.scope ? ' The task has no #topic and no --mine scope: suggest a complete line to copy, ' +
       `"/mentor:task ${t.title} #<topic> --mine <glob>", with a topic and the part of the repo that fits.` : '') +
