@@ -60,7 +60,7 @@ function updateTask(ctx, opts) {
   const mode = opts.mode || inferred || task.mode || cfg.defaultMode;
   task.title = opts.title;
   if (opts.scope.length) task.scope = opts.scope;
-  if (opts.topics.length) task.topics = opts.topics;
+  if (opts.topics.length) task.topics = [...new Set([...(task.topics || []), ...opts.topics])];
   if (opts.transfer) task.transfer = true;
   if (inferred) task.modeInferred = true;
   else if (opts.mode) delete task.modeInferred;

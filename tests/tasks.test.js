@@ -191,3 +191,13 @@ test('naming the task a hint opened in this session keeps its hints and work', (
   assert.strictEqual(s.state().task.hint, 0, 'a leftover from another session is not this task');
   assert.ok(s.events().some((e) => e.type === 'task_abandoned'));
 });
+
+test('updating the open task adds topics and keeps the ones it had', () => {
+  const s = setup();
+  s.env.CLAUDE_PLUGIN_OPTION_FOCUS_TOPICS = 'Angular';
+  s.prompt('/mentor:task Angular form #rxjs');
+  s.prompt('/mentor:task Angular form --mine app.js');
+  assert.deepStrictEqual(s.state().task.topics, ['rxjs', 'angular']);
+  s.prompt('/mentor:task Angular form #forms #rxjs');
+  assert.deepStrictEqual(s.state().task.topics, ['rxjs', 'angular', 'forms']);
+});
