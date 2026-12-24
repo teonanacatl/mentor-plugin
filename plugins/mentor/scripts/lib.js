@@ -20,7 +20,9 @@ const MARKER = '.mentor';
 const MAX_HINT = 4;
 // A gap between interactions longer than this counts only up to this much as work time.
 const IDLE_MS = 60 * 60000;
-const DIFF_LIMIT = 12000;
+// Hook output is capped at 10,000 characters: a longer text reaches the model as a file path
+// and a short preview, so everything the hooks say has to fit.
+const CONTEXT_LIMIT = 9500;
 const MAX_UNTRACKED_BYTES = 512 * 1024;
 const SESSIONS_KEPT = 5;
 // From this pause of the day on, /mentor:off wants a longer reason.
@@ -1032,6 +1034,9 @@ function reviewDiff(proj, cfg, baseline, pausedFiles = [], scope = null, explain
     .filter((f) => (before[f] ? before[f].h !== count.files[f].h : count.files[f].n > 0) && now.files[f])
     .sort();
   const reverted = Object.keys(before).filter((f) => !count.files[f] && before[f].n > 0);
+  // What to review first: the user's scope, then the rest, then what may not be theirs at all.
+  const rank = (f) => (pausedFiles.includes(f) || explainFiles.includes(f) ? 2 : scope && scope.length && !inScope(scope, f) ? 1 : 0);
+  changed.sort((a, b) => rank(a) - rank(b));
   const stat = changed.map((f) => {
     const v = now.files[f];
     return `  ${f} | +${v.added} -${v.deleted}${v.untracked ? ' (new, untracked)' : ''}${v.note ? ` (${v.note})` : ''}` +
@@ -1048,33 +1053,58 @@ function reviewDiff(proj, cfg, baseline, pausedFiles = [], scope = null, explain
   }
   for (const f of reverted) stat.push(`  ${f} | changes from before the task were reverted`);
 
-  let budget = DIFF_LIMIT;
+  const diffs = changed.map((f) => {
+    const v = now.files[f];
+    if (!v.untracked) return { file: f, text: v.text.trimEnd() };
+    return {
+      file: f,
+      text: `diff --git a/${f} b/${f}\nnew file (untracked)\n--- /dev/null\n+++ b/${f}\n` +
+        (v.text === null ? `[${v.note}]` : v.text.split('\n').map((l) => '+' + l).join('\n').replace(/\n\+$/, '')),
+    };
+  });
+  return { base: now.base, note: eb.note, status: status ? status.split('\n') : [], stat, diffs, scopeSplit };
+}
+
+// The last resort for a context that is still too long.
+const clip = (text) => (text.length <= CONTEXT_LIMIT ? text : text.slice(0, CONTEXT_LIMIT - 60) + '\n[… cut here, over the hook output limit]');
+
+// The first items that fit in `room` characters, with a line saying how many were left out.
+function fitList(items, room, more = 'more', sep = '\n') {
+  let used = 0;
+  let n = 0;
+  while (n < items.length && used + items[n].length + sep.length <= room) used += items[n++].length + sep.length;
+  const left = items.length - n;
+  return items.slice(0, n).concat(left ? [`… and ${left} ${more}`] : []).join(sep);
+}
+
+// The review material as text that fits in `room` characters: the list of files, git status, then
+// the diffs of whole files while they fit. The rest is named, so it can be read with git diff.
+function renderReview(review, room) {
+  const base = review.base.slice(0, 7);
+  const from = review.base === EMPTY_TREE
+    ? 'the empty tree (no commits yet)'
+    : `commit ${base} (${review.note ? 'moved: ' + review.note : 'where the task started'})`;
+  const head = `\n[mentor] Files changed during the task (against ${from}, the user's own commits during the task included, ` +
+    `new untracked files with their content; lock files and build output left out):\n${fitList(review.stat, room * 0.3, 'more files') || '(none)'}\n` +
+    `[mentor] git status --short:\n${fitList(review.status, room * 0.1, 'more') || '(clean)'}\n` +
+    '[mentor] Diff of the files changed during the task:\n';
+  const names = (list) => `\n[mentor] Not included, no room left: ${fitList(list, room * 0.1, 'more', ', ')}. ` +
+    `Run git diff ${base} -- <file> (or read the file, if untracked) for these.`;
+  let left = room - head.length - (review.diffs.length > 1 ? names(review.diffs.map((d) => d.file)).length : 0);
   const parts = [];
   const omitted = [];
-  for (const f of changed) {
-    const v = now.files[f];
-    let text = v.text;
-    if (v.untracked) {
-      text = `diff --git a/${f} b/${f}\nnew file (untracked)\n--- /dev/null\n+++ b/${f}\n` +
-        (v.text === null ? `[${v.note}]\n` : v.text.split('\n').map((l) => '+' + l).join('\n').replace(/\n\+$/, '') + '\n');
+  for (const { file, text } of review.diffs) {
+    if (text.length + 1 <= left) {
+      parts.push(text);
+      left -= text.length + 1;
+    } else if (parts.length) omitted.push(file);
+    else {
+      const shown = Math.max(0, Math.floor(left - file.length - 80));
+      parts.push(text.slice(0, shown) + `\n[… ${file} cut here, ${shown} of ${text.length} characters shown]`);
+      left = 0;
     }
-    if (text.length > budget && parts.length) {
-      omitted.push(f);
-      continue;
-    }
-    if (text.length > budget) text = text.slice(0, budget) + `\n[… ${f} cut at ${DIFF_LIMIT} characters]\n`;
-    parts.push(text.trimEnd());
-    budget -= text.length;
   }
-  return {
-    base: now.base,
-    note: eb.note,
-    status,
-    stat: stat.join('\n'),
-    diff: parts.join('\n'),
-    omitted,
-    scopeSplit,
-  };
+  return head + (parts.join('\n') || '(no diff)') + (omitted.length ? names(omitted) : '');
 }
 
 const hasSessionBaseline = (state, sessionId) => {
@@ -1178,7 +1208,22 @@ function pausesToday(now = Date.now()) {
 }
 
 // A result older than keep_days has no title any more.
-const titleOf = (e) => e.title || (e.topics || []).join(', ') || '(no title)';
+const titleOf = (e) => shorten(e.title) || (e.topics || []).join(', ') || '(no title)';
+
+// The newest items of a list that grows with the log, with the number of the earlier ones.
+const newest = (items, n, sep) =>
+  (items.length > n ? [`(… ${items.length - n} earlier)`] : []).concat(items.slice(Math.max(0, items.length - n))).join(sep);
+
+// The same for whole lines: as many of the newest as fit in `room` characters.
+function newestThatFit(items, room) {
+  let n = 0;
+  for (let used = 0; n < items.length; n++) {
+    used += items[items.length - 1 - n].length + 1;
+    if (used > room) break;
+  }
+  return newest(items, n, '\n');
+}
+const shorten = (text, max = 160) => (String(text).length > max ? String(text).slice(0, max) + '…' : text);
 
 // Skill over time, from the whole log rather than the review window, and not judged by Claude:
 // the help each topic needed task by task (the highest hint level, oldest first), transfer
@@ -1189,10 +1234,17 @@ function skillLines() {
   const lines = [];
   // Checkpoints first: fixed difficulty, no AI, so the cleanest measure.
   const cps = all.filter((e) => e.type === 'checkpoint_done');
-  const byCp = {};
-  for (const c of cps) (byCp[c.topic] = byCp[c.topic] || []).push(c);
-  lines.push(`  - checkpoints without AI (the cleanest measure: same difficulty, no help): ${Object.keys(byCp).length
-    ? Object.entries(byCp).map(([t, xs]) => `${t}: ${xs.map((c) => `${c.ts.slice(0, 10)} ${c.solved}/${c.total} in ${c.minutes} min`).join(' → ')}`).join('; ')
+  // Topics in the order of their last use, so the ones left out of a long list are the oldest.
+  const group = (map, topic, e) => {
+    const list = map.get(topic) || [];
+    map.delete(topic);
+    map.set(topic, list.concat(e));
+  };
+  const byCp = new Map();
+  for (const c of cps) group(byCp, c.topic, c);
+  lines.push(`  - checkpoints without AI (the cleanest measure: same difficulty, no help): ${byCp.size
+    ? newest([...byCp].map(([t, xs]) =>
+      `${t}: ${newest(xs.map((c) => `${c.ts.slice(0, 10)} ${c.solved}/${c.total} in ${c.minutes} min`), 6, ' → ')}`), 8, '; ')
     : 'none yet (/mentor:checkpoint <topic>)'}`);
   // The help trend second: it also moves with how hard the tasks were, and the user picks hint levels.
   // The user's share of the changed lines, when part of them was not theirs: outside the scope,
@@ -1210,17 +1262,16 @@ function skillLines() {
     return ` (${mine}/${total} lines yours)`;
   };
   const mark = (e) => `${e.hint || 0}${e.pausedWork > 0 ? '*' : ''}${share(e)}`;
-  const byTopic = {};
+  const byTopic = new Map();
   for (const d of done) {
     if (d.explainWork > 0 && own(d).mine === 0) continue;
-    for (const t of d.topics || []) (byTopic[t] = byTopic[t] || []).push(d);
+    for (const t of d.topics || []) group(byTopic, t, d);
   }
-  const topics = Object.keys(byTopic).sort();
   lines.push(`  - help needed per topic, task by task (highest hint level, oldest first; * = with code from a pause; ` +
     'explain tasks left out; easier tasks also lower it): ' +
-    (topics.length ? topics.map((t) => `${t}: ${byTopic[t].map(mark).join(' → ')}`).join('; ') : 'no tasks with topics yet (/mentor:task <title> #topic)'));
+    (byTopic.size ? newest([...byTopic].map(([t, ds]) => `${t}: ${newest(ds.map(mark), 8, ' → ')}`), 12, '; ') : 'no tasks with topics yet (/mentor:task <title> #topic)'));
   const transfers = done.filter((d) => d.transfer);
-  lines.push(`  - transfer exercises done as tasks: ${transfers.length ? transfers.map((d) => `"${titleOf(d)}" hint ${mark(d)}`).join(', ') : 'none yet (/mentor:task <exercise> #transfer)'}`);
+  lines.push(`  - transfer exercises done as tasks: ${transfers.length ? newest(transfers.map((d) => `"${titleOf(d)}" hint ${mark(d)}`), 6, ', ') : 'none yet (/mentor:task <exercise> #transfer)'}`);
   // Comprehension checks after code Claude wrote (explain mode, outside the scope), from the journal.
   const checks = {};
   for (const m of readJournal().matchAll(/^\s*- check:\s*(ok|miss)\s+(.+?)\s*$/gim)) {
@@ -1229,13 +1280,13 @@ function skillLines() {
     checks[t][m[1].toLowerCase()]++;
   }
   lines.push(`  - understanding of code Claude wrote (check questions answered): ${Object.keys(checks).length
-    ? Object.entries(checks).map(([t, c]) => `${t}: ${c.ok} ok, ${c.miss} missed`).join('; ')
+    ? newest(Object.entries(checks).map(([t, c]) => `${t}: ${c.ok} ok, ${c.miss} missed`), 12, '; ')
     : 'none recorded yet'}`);
   return lines;
 }
 
-// Plain-text summary of the last `days` days for the weekly review.
-function stats(days) {
+// Plain-text summary of the last `days` days for the weekly review, in at most `room` characters.
+function stats(days, room = CONTEXT_LIMIT) {
   const events = readEvents(Date.now() - days * 86400000);
   // Two repos with the same folder name get a short id so they do not blend together.
   const ids = {};
@@ -1278,38 +1329,39 @@ function stats(days) {
     `  - false blocks (/mentor:wrong): ${count('false_block')} of ${blocks.length} gate stops (${pct(count('false_block'), blocks.length)}); ` +
       `stops followed by a pause within 5 min: ${overridden} (${pct(overridden, blocks.length)})`,
     `  - pauses per closed task: ${done.length ? (pauses.length / done.length).toFixed(1) : 'n/a'}`,
-    `  - delayed recall (quizzes in the journal): ${j.quizzes.length ? j.quizzes.map((q) => `${q.date} ${q.score}`).join(', ') : 'none'}`,
+    `  - delayed recall (quizzes in the journal): ${j.quizzes.length ? newest(j.quizzes.map((q) => `${q.date} ${q.score}`), 8, ', ') : 'none'}`,
     `  - transfer exercises: ${j.transfers.solvedAlone} solved alone, ${j.transfers.withHints} with hints, ` +
       `${j.transfers.notSolved} not solved, ${j.transfers.open} open (${j.transfers.due} due)`,
     `- tasks closed by mode: ${MODES.map((m) => `${m} ${done.filter((d) => (d.mode || 'practice') === m).length}`).join(', ')}`,
     `- closed tasks by highest hint level (without work from pauses): ` +
       byLevel.map((n, i) => `${i} ${LEVELS.en[i]}: ${n}`).join(', '),
     `- closed with code written during a pause (not counted above): ${withPause.length}` +
-      (withPause.length ? ` (${withPause.map((e) => `"${titleOf(e)}" ${e.pausedWork} lines`).join(', ')})` : ''),
+      (withPause.length ? ` (${newest(withPause.map((e) => `"${titleOf(e)}" ${e.pausedWork} lines`), 6, ', ')})` : ''),
     `- closed with explain mode, Claude writing on purpose (not counted above): ${explained.length}` +
-      (explained.length ? ` (${explained.map((e) => `"${titleOf(e)}" ${e.explainWork || 0} lines`).join(', ')})` : ''),
+      (explained.length ? ` (${newest(explained.map((e) => `"${titleOf(e)}" ${e.explainWork || 0} lines`), 6, ', ')})` : ''),
     `- hints requested: ${count('hint')}`,
     `- attempts described with /mentor:try: ${count('try')}`,
     `- "ready-made code" prompts stopped by the gate: ${count('gate_block')}`,
     `- file edits blocked: ${count('edit_block')}, attempts to change mentor's own state or settings blocked: ${count('tamper_block')}`,
     `- edits Claude made outside the user's scope or in explain mode: ${count('assist_edit')}`,
     `- answers with a large block of new code while mentor mode was active: ${chat.length}` +
-      (chat.length ? ` (${chat.map((c) => `${c.lines} lines at hint ${c.hint}/${MAX_HINT}`).join(', ')})` : ''),
+      (chat.length ? ` (${newest(chat.map((c) => `${c.lines} lines at hint ${c.hint}/${MAX_HINT}`), 6, ', ')})` : ''),
     `- what's-new checks: ${count('whats_new')}`,
     `- mentor mode disabled for a repo (/mentor:disable): ${count('disable')}`,
     `- pauses (/mentor:off): ${pauses.length}`,
   ];
   const at = (e) => localDateTime(Date.parse(e.ts));
-  for (const p of pauses) lines.push(`  - ${at(p)} [${label(p)}] ${p.reason}`);
+  const left = room - lines.join('\n').length - 200; // for the lists below, the headings included
+  if (pauses.length) lines.push(newestThatFit(pauses.map((p) => `  - ${at(p)} [${label(p)}] ${shorten(p.reason)}`), left * 0.35));
   const persist = events.filter((e) => e.type === 'persist_write');
   if (persist.length) {
     lines.push(`- files with lasting instructions for Claude written during pauses: ${persist.length}`);
-    for (const p of persist) lines.push(`  - ${at(p)} [${label(p)}] ${p.tool} ${p.file}`);
+    lines.push(newestThatFit(persist.map((p) => `  - ${at(p)} [${label(p)}] ${p.tool} ${p.file}`), left * 0.15));
   }
-  if (done.length) lines.push('- closed tasks:');
-  for (const d of done) {
-    lines.push(`  - ${at(d).slice(0, 10)} [${label(d)}] "${titleOf(d)}" · hint ${d.hint}/${MAX_HINT} · ${d.minutes} min` +
-      (d.learned ? ` · user's note: ${d.learned}` : ''));
+  if (done.length) {
+    lines.push('- closed tasks:', newestThatFit(done.map((d) =>
+      `  - ${at(d).slice(0, 10)} [${label(d)}] "${titleOf(d)}" · hint ${d.hint}/${MAX_HINT} · ${d.minutes} min` +
+      (d.learned ? ` · user's note: ${shorten(d.learned, 300)}` : '')), left * 0.5));
   }
   return lines.join('\n');
 }
@@ -1414,7 +1466,7 @@ function blockPrompt(message) {
 }
 
 module.exports = {
-  DATA_DIR, EVENTS_FILE, LEARNING_FILE, MARKER, EMPTY_TREE, MAX_HINT, IDLE_MS, LEVELS, LEVEL_SCOPE, DEFAULT_GATE,
+  DATA_DIR, EVENTS_FILE, LEARNING_FILE, MARKER, CONTEXT_LIMIT, MAX_HINT, IDLE_MS, LEVELS, LEVEL_SCOPE, DEFAULT_GATE,
   PAUSES_BEFORE_LONG_REASON, LONG_REASON,
   config, gate, asksForCode, isQuestion, stripPasted, t, levelName, readInput, git, gitTry, project, loadState, saveState,
   MODES, MODE_SCOPE, EVENT_V, logText, modeOf, inferMode, parseTaskArgs, inScope, unmatchedScope, scopePrefixes, assistAllowed,
@@ -1422,6 +1474,6 @@ module.exports = {
   lockState, logEvent, logError, pruneEvents, isEnabled, isPaused, isActive, startPause, settlePause, endPause, expirePause, touchTask,
   startExplain, endExplain, expireCheckpoint,
   fmtTime, localDate,
-  headCommit, snapshot, compact, isCurrent, changedLines, attemptLines, effectiveBase, reviewDiff, hasSessionBaseline,
+  headCommit, snapshot, compact, isCurrent, changedLines, attemptLines, effectiveBase, reviewDiff, renderReview, fitList, shorten, clip, hasSessionBaseline,
   sessionBaseline, statusLine, readEvents, pausesToday, stats, dueRepeats, appendLearning, respond, blockPrompt,
 };

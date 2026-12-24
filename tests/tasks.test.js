@@ -101,12 +101,30 @@ test('done fits whole files into the budget and lists the rest', () => {
   const text = ctx(s.prompt('/mentor:done'));
   assert.match(text, /\+small\(\);/);
   assert.match(text, /\+also\(\);/);
-  assert.match(text, /Not included, the diff budget ran out: b-big\.js/);
+  assert.match(text, /Not included, no room left: b-big\.js/);
 
   const one = setup();
   one.prompt('/mentor:task jeden wielki plik');
   one.append('app.js', 'y'.repeat(20000) + '\n');
-  assert.match(ctx(one.prompt('/mentor:done')), /app\.js cut at 12000 characters/);
+  assert.match(ctx(one.prompt('/mentor:done')), /app\.js cut here, \d+ of 20\d+ characters shown/);
+});
+
+// Longer hook output reaches the model as a file path with a 2,000 character preview.
+const HOOK_LIMIT = 10000;
+
+test('done stays under the hook output limit and keeps the instructions, the list and the own files', () => {
+  const s = setup();
+  s.prompt('/mentor:task duża zmiana --mine src/**');
+  fs.mkdirSync(path.join(s.repo, 'src'));
+  for (let i = 0; i < 150; i++) fs.writeFileSync(path.join(s.repo, `a-generated-file-with-a-long-name-${i}.js`), lines(30, `g${i}`));
+  fs.writeFileSync(path.join(s.repo, 'src', 'mine.js'), 'ownWork();\n' + lines(5, 'own'));
+  const text = ctx(s.prompt(`/mentor:done ${'długie podsumowanie '.repeat(400)}`));
+  assert.ok(text.length < HOOK_LIMIT, `${text.length} characters`);
+  assert.match(text, /src\/mine\.js \| \+6 -0/);
+  assert.match(text, /\+ownWork\(\);/, 'the user\'s part comes before the rest');
+  assert.match(text, /… and \d+ more files/);
+  assert.match(text, /Not included, no room left: .*and \d+ more/);
+  assert.match(text, /Run git diff [0-9a-f]{7} -- <file>/);
 });
 
 test('the hint ladder can be set and reset', () => {

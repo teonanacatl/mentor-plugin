@@ -54,7 +54,7 @@ try {
   }
   lines.push(`[mentor] Learning journal: ${lib.LEARNING_FILE}` + (fs.existsSync(lib.LEARNING_FILE) ? '.' : ' (not created yet).'));
 
-  lib.respond({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } });
+  lib.respond({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lib.clip(lines.join('\n')) } });
 } catch (err) {
   lib.logError('session-start', err);
   process.exit(0);

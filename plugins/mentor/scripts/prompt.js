@@ -18,7 +18,7 @@ const NEVER_MS = 10 * 365 * 86400000;
 const NEEDS_ENABLED = new Set(['task', 'hint', 'try', 'done', 'off', 'on', 'mode', 'wrong', 'checkpoint']);
 
 function context(text, systemMessage) {
-  const out = { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } };
+  const out = { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: lib.clip(text) } };
   if (systemMessage) out.systemMessage = systemMessage;
   lib.respond(out);
 }
@@ -213,7 +213,7 @@ function handleCommand(ctx, name, args) {
       if (paused) lib.settlePause(proj, cfg, state);
       lib.endExplain(proj, cfg, task);
       const review = lib.reviewDiff(proj, cfg, task.baseline, task.pausedFiles || [], task.scope, task.explainFiles || []);
-      const changed = review ? review.stat !== '' : null;
+      const changed = review ? review.stat.length > 0 : null;
       const pausedWork = task.pausedWork || 0;
       const explainWork = task.explainWork || 0;
       // With a scope, how much of the change is in the user's part: 2 of 122 lines is not "solved alone".
@@ -242,32 +242,20 @@ function handleCommand(ctx, name, args) {
         `[mentor] Task closed: "${task.title}". Highest hint level: ${hint}/${lib.MAX_HINT} ` +
         `(${lib.LEVELS.en[hint]}). Mode: ${mode}. Work time: ${minutes} min (open for ${wallMinutes} min). ` +
         `Repo changed since the task started: ${changedText}. ` +
-        `User's own summary: ${args ? `"${args}"` : 'none given'}. An entry was appended to the learning journal ${lib.LEARNING_FILE}. ` +
+        `User's own summary: ${args ? `"${lib.shorten(args, 300)}"` : 'none given'}. An entry was appended to the learning journal ${lib.LEARNING_FILE}. ` +
         `Today is ${lib.localDate(now)}.` +
         (pausedWork
-          ? ` ${pausedWork} lines in ${task.pausedFiles.join(', ')} changed while mentor mode was paused, when you may have ` +
+          ? ` ${pausedWork} lines in ${lib.fitList(task.pausedFiles, 400, 'more', ', ')} changed while mentor mode was paused, when you may have ` +
             'written code yourself. Do not review that part as the user\'s work, and do not call the task done alone; ' +
             'ask the user which parts are theirs.'
           : '') +
         (task.scope ? ` The user's scope was ${task.scope.join(', ')}: review the files inside it as their work; files ` +
           'outside it may be yours, so do not credit them to the user.' : '') +
         (task.explainUsed ? ` Explain mode was used in this task (${explainWork} lines${task.explainFiles ? ' in ' +
-          task.explainFiles.join(', ') : ''}): you wrote that code on purpose. Do not review it as the user's; end with ` +
+          lib.fitList(task.explainFiles, 400, 'more', ', ') : ''}): you wrote that code on purpose. Do not review it as the user's; end with ` +
           'two questions that check the user understands it, and record the answers as `- check: ok|miss <topic>`.' : '') +
         (split ? ` Changed lines: ${split.mine} in the user's scope, ${split.other} outside it.` : '');
-      if (review) {
-        const base = review.base === lib.EMPTY_TREE
-          ? 'the empty tree (no commits yet)'
-          : `commit ${review.base.slice(0, 7)} (${review.note ? 'moved: ' + review.note : 'where the task started'})`;
-        text += `\n[mentor] Files changed during the task (against ${base}, the user's own commits during the task included, ` +
-          `new untracked files with their content; lock files and build output left out):\n${review.stat || '(none)'}\n` +
-          `[mentor] git status --short:\n${review.status || '(clean)'}\n` +
-          `[mentor] Diff of the files changed during the task:\n${review.diff || '(no diff)'}`;
-        if (review.omitted.length) {
-          text += `\n[mentor] Not included, the diff budget ran out: ${review.omitted.join(', ')}. ` +
-            `Run git diff ${review.base.slice(0, 7)} -- <file> (or read the file, if untracked) for these.`;
-        }
-      }
+      if (review) text += lib.renderReview(review, lib.CONTEXT_LIMIT - text.length);
       return context(text, lib.t(cfg, 'taskDone', { task: task.title, n: hint, min: minutes }) +
         (pausedWork ? lib.t(cfg, 'taskDonePaused', { lines: pausedWork }) : '') +
         (explainWork ? lib.t(cfg, 'taskDoneExplain', { lines: explainWork }) : '') +
@@ -382,11 +370,11 @@ function handleCommand(ctx, name, args) {
       if (task) save();
       const days = Math.max(1, parseInt(args, 10) || 7);
       const j = lib.journalStats(now);
-      return context(
-        `${lib.stats(days)}\nLearning journal: ${lib.LEARNING_FILE}\n` +
+      const rest = `\nLearning journal: ${lib.LEARNING_FILE}\n` +
         `Today is ${lib.localDate(now)}. Repetition items due today or earlier: ${lib.dueRepeats(now)}. ` +
         `Transfer exercises due: ${j.transfers.due}.\n` +
-        `Focus topics set by the user: ${cfg.focusTopics || 'none'}\n${lib.statusLine(cfg, proj, state)}`);
+        `Focus topics set by the user: ${cfg.focusTopics || 'none'}\n${lib.statusLine(cfg, proj, state)}`;
+      return context(lib.stats(days, lib.CONTEXT_LIMIT - rest.length) + rest);
     }
 
     case 'whats-new': {

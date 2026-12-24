@@ -27,6 +27,26 @@ test('outcome measures: overridden stops, recall from quizzes, transfer results'
   assert.match(review, /Transfer exercises due: 1/);
 });
 
+test('a long review stays under the hook output limit and keeps the newest entries', () => {
+  const s = setup();
+  const at = (i) => new Date(Date.now() - (300 - i) * 3600000).toISOString();
+  const events = [];
+  for (let i = 0; i < 300; i++) {
+    events.push({ v: 2, ts: at(i), type: 'pause', project: 'x', pid: 'x', reason: `powód numer ${i} opisany całym zdaniem` });
+    events.push({ v: 2, ts: at(i), type: 'task_done', project: 'x', pid: 'x', title: `zadanie ${i}`, hint: 2, minutes: 5,
+      pausedWork: i % 2, explainWork: 3, totalLines: 9, topics: ['rxjs', `temat-${i % 40}`], transfer: true });
+    events.push({ v: 2, ts: at(i), type: 'checkpoint_done', project: 'x', pid: 'x', topic: `temat-${i % 40}`, solved: 1, total: 3, minutes: 20 });
+  }
+  fs.mkdirSync(s.data, { recursive: true });
+  fs.writeFileSync(path.join(s.data, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const text = ctx(s.prompt('/mentor:review-week 30'));
+  assert.ok(text.length < 10000, `${text.length} characters`);
+  assert.match(text, /powód numer 299/);
+  assert.match(text, /"zadanie 299" · hint 2\/4/);
+  assert.match(text, /… \d+ earlier/);
+  assert.match(text, /Today is \d{4}-\d{2}-\d{2}\./, 'the lines after the stats are still there');
+});
+
 test('a quiz without a score does not take the score of the next one', () => {
   const s = setup();
   fs.mkdirSync(s.data, { recursive: true });
