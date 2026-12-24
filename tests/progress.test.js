@@ -56,3 +56,18 @@ test('/mentor:forget covers progress.md', () => {
   s.prompt('/mentor:forget text');
   assert.ok(!fs.existsSync(path.join(s.data, 'progress.md')), 'it holds titles');
 });
+
+test('a long history reaches the model as its newest rows, and the file keeps all of it', () => {
+  const s = withHistory();
+  const file = path.join(s.data, 'events.jsonl');
+  const many = Array.from({ length: 120 }, (_, i) => JSON.stringify({ v: 2, ts: new Date(Date.UTC(2026, 7, 1) + i * 3600000).toISOString(),
+    type: 'task_done', project: 'shop', pid: 'x', minutes: 40, title: `task number ${i} ${'with a long title '.repeat(5)}`, hint: 1, topics: ['rxjs'] }));
+  fs.appendFileSync(file, many.join('\n') + '\n');
+  const text = ctx(s.prompt('/mentor:progress'));
+  assert.match(text, /task number 119 /);
+  assert.match(text, /\(… \d+ earlier rows in the file\)/);
+  assert.doesNotMatch(text, /task number 5 /);
+  assert.match(text, /^## di$/m, 'the topics after it are there too');
+  assert.match(text, /\| 2026-05-20 \| 1\/3 \|/, 'a short table is whole');
+  assert.match(fs.readFileSync(path.join(s.data, 'progress.md'), 'utf8'), /task number 0 /);
+});

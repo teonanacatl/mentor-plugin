@@ -30,6 +30,7 @@ function status({ cfg, proj, state, task, save }) {
 }
 
 const TOPICS_SHOWN = 8;
+const ROWS_SHOWN = 10; // per table in the context, so one long topic leaves room for the others
 
 function progress({ cfg, proj, state, now, task, save }, args) {
   if (task) save();
@@ -47,7 +48,7 @@ function progress({ cfg, proj, state, now, task, save }, args) {
   if (topics.length > TOPICS_SHOWN) lines.push(lib.t(cfg, 'progressMore', { n: topics.length - TOPICS_SHOWN }));
   const intro = `[mentor] Progress per topic, measured by the hooks over the whole history. The user already sees a summary; the full ` +
     `tables are in ${lib.PROGRESS_FILE}. Do not grade the user and do not call a trend from fewer than three measurements.\n\n`;
-  return context(intro + lib.fitList(topics.map(lib.progressSection), lib.CONTEXT_LIMIT - intro.length - status.length - 100, 'more topics in the file', '\n\n') +
+  return context(intro + lib.fitList(topics.map((t) => lib.progressSection(t, ROWS_SHOWN)), lib.CONTEXT_LIMIT - intro.length - status.length - 100, 'more topics in the file', '\n\n') +
     `\n${status}`, lib.t(cfg, 'progress', { lines: lines.join('\n'), file: lib.PROGRESS_FILE }));
 }
 
