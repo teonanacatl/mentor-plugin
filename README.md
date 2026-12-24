@@ -3,6 +3,8 @@
 Mark the part of a task you want to learn from. You write it, Claude hints and reviews, and hooks
 block it from editing that part. The routine rest it can write for you.
 
+![Replay of a session: a request for ready-made code is stopped, a hint gives a direction, the user writes the function, and the review finds a case the tests missed](docs/demo.gif)
+
 ```
 /plugin marketplace add teonanacatl/mentor-plugin
 /plugin install mentor@mentor-plugin
