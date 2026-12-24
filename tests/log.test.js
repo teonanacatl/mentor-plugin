@@ -172,7 +172,8 @@ test('code from the chat is not written to a temporary file', () => {
   fs.mkdirSync(temp);
   Object.assign(s.env, { TEMP: temp, TMP: temp, TMPDIR: temp });
   const seen = [];
-  const watcher = fs.watch(temp, (event, file) => seen.push(file));
+  // macOS also reports the creation of the watched directory itself, under its own name.
+  const watcher = fs.watch(temp, (event, file) => { if (file !== path.basename(temp)) seen.push(file); });
   s.append('app.js', lines(20, 'quoted from the repo'));
   s.stop({ last_assistant_message: '```js\n' + lines(20, 'quoted from the repo') + '```' });
   assert.ok(!fs.existsSync(path.join(s.data, 'events.jsonl')) || !s.events().some((e) => e.type === 'code_in_chat'), 'a quote');

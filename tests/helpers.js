@@ -38,6 +38,8 @@ function templateRepo() {
   execFileSync('git', ['init', '-q'], { cwd: template });
   execFileSync('git', ['config', 'user.email', 't@t'], { cwd: template }); // the user, for the own-commit filter
   execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: template });
+  // A commit starts maintenance in the background; its lock file would vanish while the repo is copied.
+  execFileSync('git', ['config', 'maintenance.auto', 'false'], { cwd: template });
   fs.writeFileSync(path.join(template, 'app.js'), 'console.log(1);\n');
   commit(template, 'init');
   return template;
