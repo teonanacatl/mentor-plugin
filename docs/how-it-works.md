@@ -30,13 +30,15 @@ layer does and by which rule.
 **Which prompts.** Imperatives and requests in Polish and English: "napisz", "dokończ",
 "stwórz", "rozwiąż", "czy możesz napisać…", "write the function", "add the missing method",
 "refactor this", "give me a function that…", "make it work", "zmień to na async", "can you code
-this up?". Information questions pass: "how do I fix this?", "czy powinienem dopisać test?",
+this up?". An English order without an article counts at the start of a clause ("write splitLine for
+me", "add validation"); "fix", "refactor", "update" and "complete" only before a name from the code
+("fix parseLine", "update src/csv.js"). Information questions pass: "how do I fix this?", "czy powinienem dopisać test?",
 "popraw mnie, jeśli się mylę". So do your own plans ("I want to build a parser", "let me write it
 myself", "I'm going to implement the cache"): a verb is yours when "I", "we" or "let me" is its
 subject, right before it. An "I" earlier in the sentence does not count: "I give up, write the
 code for me" is an order, and so is each clause after a comma, semicolon, "but" or "so". Pasted
 material is not read as a request: blocks the app marks as pasted, fenced and indented code,
-`> quotes`, `//` and `/* */` comments and `inline code` are removed first (a `* item` list line
+`> quotes`, `//` and `/* */` comments and the text of `inline code` are removed first (a `* item` list line
 stays: it is not a comment). The pattern knows Polish word boundaries, so the first person
 ("napiszę", "poprawię") passes. Only real slash commands (`/review …`) skip the gate; `/ napisz to`
 does not.

@@ -4,6 +4,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { setup, ctx } = require('./helpers');
+const { gateRule } = require('../plugins/mentor/scripts/lib/gate.js');
+
+const cfg = { gateRegex: '' };
 
 test('gate blocks a request for code in a clean repo, lets questions through', () => {
   const s = setup();
@@ -35,6 +38,44 @@ test('the gate catches orders and lets information questions through', () => {
   for (const p of pass) assert.strictEqual(s.prompt(p).code, 0, `should pass: ${p}`);
   for (const p of block) assert.strictEqual(s.prompt(p).code, 2, `should block: ${p}`);
   assert.strictEqual(s.prompt('/review napisz mi to').code, 0, 'a real slash command is not gated');
+});
+
+test('an order that names the thing without "the" stops too', () => {
+  const s = setup();
+  assert.strictEqual(s.prompt('Write splitLine for me').code, 2);
+  for (const p of ['Write splitLine in src/csv.js for me', 'Implement splitLine', 'Fix splitLine', 'Finish splitLine for me',
+    'Add validation to the form', 'Add a field that is required', 'Add field that is required', 'Can you implement splitLine?',
+    'ok, now fix parse_line', 'Refactor UserService', 'Update src/csv.js', 'Write `splitLine` for me', 'Fix `splitLine`',
+    'Please add tests', 'Generate tests for the parser']) {
+    assert.ok(gateRule(cfg, p), `should block: ${p}`);
+  }
+});
+
+test('the log names the rule also when the order is phrased as a request', () => {
+  assert.strictEqual(gateRule(cfg, 'Can you implement splitLine?'), 'en-bare');
+  assert.strictEqual(gateRule(cfg, 'Could you please fix parseLine?'), 'en-name');
+});
+
+test('the same words as a noun, a status or a question pass', () => {
+  const s = setup();
+  assert.strictEqual(s.prompt('Fix works, thanks').code, 0);
+  for (const p of ['Fix nie działa, dlaczego?', 'Update zależności zrobiony, co dalej?', 'Refactor done, what next?',
+    'Build fails with TS2322, what does it mean?', 'Build GitHub Actions nie przechodzi', 'Complete beginner here, where do I start?',
+    'Write access is denied, why?', 'Write in Polish please', 'Write why this fails', 'Add validation here or in the service?',
+    "I'll write tests myself", 'Does `fix splitLine` make a good commit title?', 'write summary of what I learned', 'create commit',
+    'Add button does nothing when clicked, why?', 'Create React App is deprecated, right?', 'Finish line is close',
+    'Implement vs extend: what is the difference?', 'Update RxJS first?', 'create się nie kompiluje', 'write jest wolny',
+    'Add RxJS to the learning journal', 'Write notes about signals', 'Generate questions about RxJS', 'Create issue on GitHub']) {
+    assert.strictEqual(gateRule(cfg, p), null, `should pass: ${p}`);
+  }
+});
+
+test('a very long prompt does not slow the gate down', () => {
+  for (const p of ['ok '.repeat(20000) + 'write', 'write foo '.repeat(20000), 'add x ' + 'a or b '.repeat(20000), '`a` '.repeat(20000)]) {
+    const start = Date.now();
+    gateRule(cfg, p);
+    assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms for ${p.slice(0, 12)}…`);
+  }
 });
 
 test('outside a git repo the gate stays open', () => {

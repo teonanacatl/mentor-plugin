@@ -74,3 +74,15 @@ test('answers pasted in a checkpoint are not gated, and a pause does not hide th
   s.prompt('/mentor:checkpoint done 2/3');
   assert.strictEqual(s.prompt('napisz to').code, 2, 'the gate is back');
 });
+
+test('a checkpoint and a task on the same #topic are one topic', () => {
+  const s = setup();
+  s.prompt('/mentor:checkpoint #RxJS');
+  assert.match(s.prompt('/mentor:checkpoint done 2/3 20').json.systemMessage, /Sprawdzian rxjs: 2\/3/);
+  s.prompt('/mentor:task parser #rxjs');
+  s.prompt('/mentor:done');
+  const progress = s.prompt('/mentor:progress').json.systemMessage;
+  assert.match(progress, /^ *rxjs: sprawdziany 2\/3 · podpowiedzi 0/m);
+  assert.doesNotMatch(progress, /#rxjs/);
+  assert.match(s.prompt('/mentor:checkpoint #').json.systemMessage, /checkpoint <temat>/, 'a lone # is no topic');
+});
