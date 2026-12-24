@@ -20,7 +20,7 @@
     "default_mode": {
       "type": "string",
       "title": "Default kind of work",
-      "description": "practice (you solve it, hints on request), guided (Claude leads in small steps), debug (hypothesis and experiments; the gate opens with /mentor:try), read (understanding code, no gate) or explain (Claude writes code and checks you understand it). A task title can also set it (a bug → debug). Change per repo with /mentor:mode.",
+      "description": "practice (you solve it, hints on request), guided (led in small steps, one at a time), debug (hypothesis and experiments; the gate opens with /mentor:try or your own experiment) or read (understanding code, no gate). A task title can also set it (a bug → debug). Change per repo with /mentor:mode; the mode that writes code for you and checks you understand it is set per task only.",
       "default": "practice"
     },
     "log_text": {

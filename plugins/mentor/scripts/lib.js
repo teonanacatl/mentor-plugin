@@ -69,7 +69,7 @@ const MODE_SCOPE = {
     'small goal; check the user\'s answer before the next step. Still no code for the user\'s task',
   debug: 'debug: teach the debugging loop. Ask for the symptom and the user\'s hypothesis, propose one experiment ' +
     '(a log, a breakpoint, a test) the user runs, analyse the result together, repeat. The fix comes from the user. ' +
-    'The try-first gate opens only with a hypothesis (/mentor:try)',
+    'The try-first gate opens with a hypothesis (/mentor:try) or with the user\'s own experiment in the code',
   read: 'read: understanding existing code. Explain freely and in depth, trace the flow with the user, then ask them ' +
     'to predict what a change would do or to explain a part back in their own words. No gate; edits stay blocked',
 };
@@ -218,6 +218,7 @@ const MESSAGES = {
     modeSet: '🧭 Tryb: {mode}.',
     modeUnknown: '🧭 Tryby: practice, guided, debug, read, explain, normal <powód>. Teraz: {mode}.',
     taskMode: 'tryb {mode}',
+    taskBadMode: '⚠️ nieznany tryb „{mode}” (do wyboru: {modes})',
     taskModeInferred: 'tryb {mode} (z tytułu; zmiana: /mentor:mode)',
     taskScope: 'Twoja część: {scope} — resztę może pisać Claude',
     taskTopics: 'tematy: {topics}',
@@ -279,6 +280,7 @@ const MESSAGES = {
     modeSet: '🧭 Mode: {mode}.',
     modeUnknown: '🧭 Modes: practice, guided, debug, read, explain, normal <reason>. Now: {mode}.',
     taskMode: 'mode {mode}',
+    taskBadMode: '⚠️ unknown mode "{mode}" (choose from: {modes})',
     taskModeInferred: 'mode {mode} (from the title; change with /mentor:mode)',
     taskScope: 'your part: {scope} — Claude may write the rest',
     taskTopics: 'topics: {topics}',
@@ -543,6 +545,8 @@ const modeOf = (cfg, state) => (state.task && state.task.mode) || state.mode || 
 function inferMode(title) {
   const t = String(title || '').trim();
   const W = '(?![\\p{L}])';
+  // "Regression tests for the parser" is writing tests, not chasing a regression.
+  if (/^(regression\s+tests?|testy?\s+regresj\p{L}*)(?![\p{L}])/iu.test(t)) return null;
   if (new RegExp(`^(bug|bugfix|b[lł][aą]d|fix)${W}\\s*[:#-]|(^|[^\\p{L}])(bug|bugfix|nie dzia[lł]a|regresj\\p{L}*|regression|` +
     `(zawiesza|wysypuje|sypie|crashuje) si[eę]|si[eę] (zawiesza|wysypuje|sypie|crashuje)|` +
     `b[lł][aą]d (przy|w|podczas|po)|fix the crash|crash(es|ing)? (on|when|after|in))${W}`, 'iu').test(t)) return 'debug';
@@ -580,7 +584,12 @@ function parseTaskArgs(cfg, args) {
       continue;
     }
     if (into === 'mine') { out.scope.push(...splitGlobs(tok)); continue; }
-    if (into === 'mode') { out.mode = MODES.includes(tok.toLowerCase()) ? tok.toLowerCase() : null; into = 'title'; continue; }
+    if (into === 'mode') {
+      if (MODES.includes(tok.toLowerCase())) out.mode = tok.toLowerCase();
+      else out.badMode = tok;
+      into = 'title';
+      continue;
+    }
     out.title.push(tok);
   }
   const title = out.title.join(' ');
@@ -1399,7 +1408,7 @@ function skillLines() {
     for (const t of d.topics || []) group(byTopic, t, d);
   }
   lines.push(`  - help needed per topic, task by task (highest hint level, oldest first; * = with code from a pause; ` +
-    'explain tasks left out; easier tasks also lower it): ' +
+    'tasks written entirely in explain mode left out; easier tasks also lower it): ' +
     (byTopic.size ? newest([...byTopic].map(([t, ds]) => `${t}: ${newest(ds.map(mark), 8, ' → ')}`), 12, '; ') : 'no tasks with topics yet (/mentor:task <title> #topic)'));
   const transfers = done.filter((d) => d.transfer);
   lines.push(`  - transfer exercises done as tasks: ${transfers.length ? newest(transfers.map((d) => `"${titleOf(d)}" hint ${mark(d)}`), 6, ', ') : 'none yet (/mentor:task <exercise> #transfer)'}`);

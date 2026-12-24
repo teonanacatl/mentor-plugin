@@ -141,6 +141,7 @@ function handleCommand(ctx, name, args) {
         lib.t(cfg, update ? 'taskUpdated' : 'taskStarted', { task: t.title, n: t.hint }),
         left ? lib.t(cfg, 'taskAbandoned', { task: left.title, n: highestHint(left) }) : '',
         lib.t(cfg, t.modeInferred ? 'taskModeInferred' : 'taskMode', { mode: t.mode }),
+        opts.badMode ? lib.t(cfg, 'taskBadMode', { mode: opts.badMode, modes: lib.MODES.join(', ') }) : '',
         t.scope ? lib.t(cfg, 'taskScope', { scope: t.scope.join(', ') }) : '',
         unmatched.length ? lib.t(cfg, 'taskScopeNoMatch', { scope: unmatched.join(', ') }) : '',
         t.topics ? lib.t(cfg, 'taskTopics', { topics: t.topics.join(', ') }) : '',
