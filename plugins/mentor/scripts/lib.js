@@ -39,6 +39,7 @@ const SNAPSHOT_V = 3;
 const MAX_LINE_HASHES = 2000;
 const MAX_TREE_HASHES = 20000;
 const LINE_HASH = 8; // characters
+const RENAME_TRIES = 5;
 const LOCK_WAIT_MS = 2000;
 const LOCK_STALE_MS = 25000; // longer than the slowest hook (timeout 20 s), so a live lock is never taken over
 
@@ -172,8 +173,8 @@ const withoutPasteTags = (text) => text.replace(PASTED_TAG, '').trim();
 function stripPasted(prompt) {
   const typed = prompt.replace(PASTED_BLOCK, ' ');
   return (typed.trim() ? typed : withoutPasteTags(prompt))
-    .replace(/^\s*(```|~~~)[\s\S]*?^\s*\1[^\n]*$/gm, ' ')
-    .replace(/^\s*(```|~~~)[\s\S]*$/m, ' ') // an unclosed fence runs to the end
+    .replace(/^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$/gm, ' ')
+    .replace(/^[ \t]*(```|~~~)[\s\S]*$/m, ' ') // an unclosed fence runs to the end
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .split('\n')
@@ -191,7 +192,11 @@ const AUX = '(\\s+(want|wanted|need|needed|have|plan|try|tried|would\\s+like|am\
 const SUBJECT_I = new RegExp(`(^|[^\\p{L}'])I${ADVERB}${AUX}?${ADVERB}\\s+$`, 'u');
 const SUBJECT_i = new RegExp(`(^|[^\\p{L}'])i${ADVERB}${AUX}${ADVERB}\\s+$`, 'iu');
 const SUBJECT_WE = new RegExp(`(^|[^\\p{L}'])(we${ADVERB}${AUX}?${ADVERB}|let\\s+me|let's|lemme)\\s+$`, 'iu');
-const firstPerson = (prefix) => SUBJECT_I.test(prefix) || SUBJECT_i.test(prefix) || SUBJECT_WE.test(prefix);
+const SUBJECT_ROOM = 80; // the subject stands right before the verb; a longer prefix only costs time
+const firstPerson = (prefix) => {
+  const near = prefix.slice(-SUBJECT_ROOM);
+  return SUBJECT_I.test(near) || SUBJECT_i.test(near) || SUBJECT_WE.test(near);
+};
 
 // A sentence that asks for information, not for work. "Can you…/czy możesz…" stays a request.
 const QUESTION_START = new RegExp(
@@ -423,6 +428,7 @@ function asksForCode(cfg, prompt) {
   const all = gate(cfg, 'g');
   // Clauses, not just sentences: "I give up, write it" and "I tried; now fix it" hold two.
   const sentences = stripPasted(prompt)
+    .replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n') // long runs of blanks make the patterns below slow
     .split(/(?<=[.!?…;,:])\s+|\n+|\s+(?=(but|so|ale|wi[eę]c|tylko)\s)/iu)
     .filter((s) => s && s.trim() && !/^(but|so|ale|wi[eę]c|tylko)$/iu.test(s.trim()));
   return sentences.some((s, i) => {
@@ -639,12 +645,33 @@ function unmatchedScope(proj, scope) {
 // The fixed beginning of each glob (`src/parser/**` → `src/parser`), for spotting it in a command.
 const scopePrefixes = (scope) => (scope || []).map((g) => g.split(/[*?[]/)[0].replace(/\/$/, '')).filter(Boolean);
 
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Written to a temporary file and renamed, so nobody reads half a file. Windows refuses the rename
+// while another program has the file open: after a few tries it is written in place, because a
+// lost state is worse.
+function replaceFile(file, text) {
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, text);
+  for (let left = RENAME_TRIES; ; left--) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (err) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code) || !left) break;
+      sleep(20);
+    }
+  }
+  try {
+    fs.writeFileSync(file, text);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
 function saveState(proj, state) {
   ensureDir(STATE_DIR);
-  const file = stateFile(proj);
-  const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-  fs.renameSync(tmp, file);
+  replaceFile(stateFile(proj), JSON.stringify(state, null, 2));
 }
 
 function logEvent(proj, type, data = {}) {
@@ -691,9 +718,7 @@ function forgetEvents(what, now = Date.now()) {
     });
     n = lines.length - kept.length;
   }
-  const tmp = EVENTS_FILE + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, kept.length ? kept.join('\n') + '\n' : '');
-  fs.renameSync(tmp, EVENTS_FILE);
+  replaceFile(EVENTS_FILE, kept.length ? kept.join('\n') + '\n' : '');
   return n;
 }
 
@@ -745,10 +770,10 @@ function lockState(proj) {
           continue;
         }
       } catch {
-        continue; // released in the meantime
+        // released in the meantime, or it cannot be removed: both end at the deadline
       }
       if (Date.now() > deadline) return () => {};
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      sleep(20);
     }
   }
   let held = true;
@@ -787,9 +812,7 @@ function pruneEvents(cfg, now = Date.now()) {
         return null; // a blank or damaged line
       }
     }).filter(Boolean);
-    const tmp = EVENTS_FILE + '.' + process.pid + '.tmp';
-    fs.writeFileSync(tmp, kept.length ? kept.join('\n') + '\n' : '');
-    fs.renameSync(tmp, EVENTS_FILE);
+    replaceFile(EVENTS_FILE, kept.length ? kept.join('\n') + '\n' : '');
   }
   fs.writeFileSync(PRUNE_STAMP, today);
 }
@@ -1110,7 +1133,8 @@ function snapshot(proj, cfg, base, review = false) {
   if (!proj.git) return null;
   const from = base || headCommit(proj.dir) || EMPTY_TREE;
   const specs = pathspecs(cfg);
-  const args = ['diff', '--no-color', '--no-ext-diff', ...(review ? [] : ['-w', '--ignore-blank-lines'])];
+  // The prefixes are fixed: the user's git may use others (diff.mnemonicPrefix, diff.noprefix).
+  const args = ['diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', ...(review ? [] : ['-w', '--ignore-blank-lines'])];
   let diff;
   try {
     diff = git(proj.dir, [...args, from, '--', ...specs]);
