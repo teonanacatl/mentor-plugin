@@ -7,6 +7,18 @@ const { logError } = require('./io');
 // so `\bnapisz\b` would also match the first-person "napiszę".
 const B = '(?<![\\p{L}\\p{N}_])';
 const E = '(?![\\p{L}\\p{N}_])';
+// "Write splitLine for me": without an article after it, an English verb is an order only at the
+// start of a clause and not where it reads as a noun: "write access", "add button does nothing",
+// "update RxJS first?". Four words may lead to it; without a limit a long prompt costs seconds.
+const LEAD = '^[\\s\\/"\'„“(*_-]*((ok|okay|now|then|just|please|so|and|also|next)\\s+){0,4}';
+const ASKED = `(?<=${LEAD}(can|could|would|will)\\s+you\\s+((please|just|also)\\s+)?)`;
+const ORDER_START = `(${ASKED}|(?<=${LEAD})(?![^?]*\\?\\s*$))`;
+const PREDICATE = '(is|are|was|were|has|have|had|does|do|did|will|would|can|could|should|may|might|must|works?|worked|fails?|failed|' +
+  'takes?|took|went|nie|si[eę]|jest)';
+const NO_OBJECT = '(and|or|vs|but|on|in|at|from|to|for|with|by|of|about|down|access|permissions?|operations?|what|why|how|when|where|which|' +
+  'notes?|questions?|issues?|tickets?)';
+const OBJECT = `(?=\\s+[\\p{L}\\p{N}_$])(?!\\s+${NO_OBJECT}${E})(?!(\\s+(?!(that|which|if)\\s)\\S+){0,2}\\s+${PREDICATE}${E})` +
+  '(?!.{0,80}\\sjournal(?![\\p{L}]))';
 // Built-in pattern for "do it for me" prompts, Polish (with and without diacritics) and English.
 // Imperatives only; questions are filtered out separately (see isQuestion).
 // The names go into the log, so the review can show which rule stops too much.
@@ -34,11 +46,17 @@ const GATE_RULES = [
   ['en-work', `${B}make\\s+it\\s+work${E}`],
   ['en-do-it', `${B}(just|please)\\s+do\\s+it${E}`],
   ['en-for-me', `${B}do\\s+it\\s+for\\s+me${E}`],
+  ['en-bare', `${ORDER_START}(write|create|add|implement|rewrite|generate|convert|finish|solve)${OBJECT}`],
+  ['en-name', `${ORDER_START}(fix|refactor|update|complete)${OBJECT}`], // only before a name, see NAME
 ];
 const DEFAULT_GATE = GATE_RULES.map(([, pattern]) => pattern).join('|');
 
 // Which rule matches at this place of a sentence.
-const ruleAt = (text) => (GATE_RULES.find(([, pattern]) => new RegExp(`^(?:${pattern})`, 'iu').test(text)) || ['unknown'])[0];
+const ruleAt = (text, index) => (GATE_RULES.find(([, pattern]) => {
+  const re = new RegExp(pattern, 'iuy'); // sticky: the rules may look at what stands before the verb
+  re.lastIndex = index;
+  return re.test(text);
+}) || ['unknown'])[0];
 
 // What may be asked for although the verb is on the list: things that are not the user's code. Read
 // right after the verb. A closed list on purpose: whatever is not on it still stops.
@@ -69,6 +87,9 @@ const ADD_VERB = /^(add|build)(?!\p{L})|(dodaj|dopisz|doda[cć]|dopisa[cć])$/iu
 const FEATURE = new RegExp(`^([\\s,:]+${FILL}${E})*[\\s,:]+${TEXT_NOUN}${E}(?!\\s*([.,;:!?]|$)|` +
   `\\s+((of|about|o)\\s+)?(what|why|how|where|co|jak|dlaczego|czemu|sk[aą]d)${E}|` +
   '\\s+(to|do)\\s+((the|my|our|learning|mojego)\\s+)*(journal|dziennik))', 'iu');
+// The verbs of "en-name" are nouns as often ("fix works", "update zrobiony"), so they need a name from
+// the code right after them: splitLine, parse_line, src/csv.js, run().
+const NAME = /^\s+([\w$]*[a-z0-9][A-Z]|\w+_\w|[\w$./\\-]+\.[a-z]{1,4}(?![\w.])|[\w$.]+\(\))/;
 const isNotCode = (verb, after) =>
   (NOT_CODE.test(after) && !CODE_VERB.test(verb) && !(ADD_VERB.test(verb) && FEATURE.test(after))) || (EXPLAIN_VERB.test(verb) && EXPLAIN.test(after)) ||
   (BUILD_IT.test(verb) && PROJECT.test(after));
@@ -90,14 +111,14 @@ function readPrompt(raw) {
 const withoutPasteTags = (text) => text.replace(PASTED_TAG, '').trim();
 
 // What the user pasted is not what they ask for: pasted blocks, fenced and indented code, quotes,
-// comment lines and inline code are removed before the gate looks at the prompt. A paste with
-// nothing typed around it is the request itself.
+// comment lines and the text of inline code are removed before the gate looks at the prompt. A
+// paste with nothing typed around it is the request itself.
 function stripPasted(prompt) {
   const typed = prompt.replace(PASTED_BLOCK, ' ');
   return (typed.trim() ? typed : withoutPasteTags(prompt))
     .replace(/^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$/gm, ' ')
     .replace(/^[ \t]*(```|~~~)[\s\S]*$/m, ' ') // an unclosed fence runs to the end
-    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/`[^`\n]*`/g, ' inlineCode ') // its place stays: "fix `splitLine`" is an order
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .split('\n')
     .filter((line) => !/^(\s{4,}|\t)\S/.test(line) && !/^\s*(>|\/\/|#|--\s)/.test(line)) // "* item" is a list, not a comment
@@ -174,7 +195,9 @@ function gateRule(cfg, prompt) {
       if (cfg.gateRegex) return 'custom';
       // The object may stand in the next clause: "Napisz mi, co robi ta funkcja".
       const after = `${s.slice(m.index + m[0].length)} ${sentences[i + 1] || ''}`;
-      if (!isNotCode(m[0], after)) return ruleAt(s.slice(m.index));
+      if (isNotCode(m[0], after)) continue;
+      const rule = ruleAt(s, m.index);
+      if (rule !== 'en-name' || NAME.test(after)) return rule;
     }
   }
   return null;

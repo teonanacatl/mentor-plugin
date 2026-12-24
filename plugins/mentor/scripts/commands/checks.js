@@ -39,7 +39,7 @@ function checkpoint({ cfg, proj, state, now, save }, args) {
       `Recorded in the log and the journal ${lib.LEARNING_FILE}.\n${lib.statusLine(cfg, proj, state)}`,
     lib.t(cfg, 'checkpointDone', { topic: cp.topic, solved, total, min: minutes }));
   }
-  const topic = args.trim().toLowerCase();
+  const topic = args.trim().replace(/^#\s*/, '').toLowerCase(); // "#rxjs" as in /mentor:task
   if (!topic) return context(lib.statusLine(cfg, proj, state), lib.t(cfg, 'checkpointUsage'));
   state.checkpoint = { topic, startedAt: now };
   lib.logEvent(proj, 'checkpoint_start', { topic });

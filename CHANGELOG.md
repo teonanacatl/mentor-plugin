@@ -3,6 +3,19 @@
 Versions follow the `version` field of `plugins/mentor/.claude-plugin/plugin.json`. Earlier
 versions are described in the git history.
 
+## 0.8.2 (2026-12-24)
+
+Fixes only, before the pilot starts.
+
+### Fixed
+
+- The try-first gate missed English orders without an article: "Write splitLine for me", "Add
+  validation to the form", "Fix parseLine". They stop now, also with the name in backticks. "Fix",
+  "refactor", "update" and "complete" stop only before a name from the code, because they are nouns
+  as often ("fix works").
+- `/mentor:checkpoint #rxjs` recorded the topic with the `#`, apart from tasks tagged `#rxjs`, so
+  `/mentor:progress` showed two topics. Checkpoints already recorded that way keep their name.
+
 ## 0.8.1 (2026-12-24)
 
 Documentation only. No change in behaviour.
