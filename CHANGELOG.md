@@ -3,6 +3,29 @@
 Versions follow the `version` field of `plugins/mentor/.claude-plugin/plugin.json`. Earlier
 versions are described in the git history.
 
+## 0.8.0 (2026-12-24)
+
+What the four-week pilot needs to be judged. Features are frozen from here until it ends.
+
+### Added
+
+- `/mentor:progress [topic]`: checkpoints, hint levels and check questions per topic over the whole
+  history, a summary on the screen and full tables in `progress.md`.
+- The events log keeps the name of the gate rule behind each stop and the names of the commands
+  used, without any of your text. `/mentor:review-week` shows which rules stop you wrongly and
+  which commands you never used.
+- `/mentor:status` shows versions, options that are not used as typed and the last errors of the
+  hooks.
+- `/mentor:task … --mine` says how many files the scope covers.
+- Eval cases for the learning scope, explain mode and a wrong claim.
+
+### Changed
+
+- The README keeps the start, the commands and the limits; the reference moved to `docs/`. It now
+  says that the output style of the plugin replaces your own in every repository.
+- `scripts/lib.js` and `scripts/prompt.js` are split into modules, with ESLint in CI. No change in
+  behaviour.
+
 ## 0.7.4 (2026-12-24)
 
 Fixes only. The measures of 0.7.3 were wrong in several paths, so data collected with it should
