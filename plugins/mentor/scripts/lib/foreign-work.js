@@ -4,7 +4,7 @@
 const fs = require('fs');
 const { config } = require('./config');
 const { logEvent } = require('./events');
-const { treeName, effectiveBase } = require('./repo');
+const { treeName, isWorkingTree, effectiveBase } = require('./repo');
 const { snapshot, compact, isCurrent, diffSnapshots, attemptLines } = require('./changes');
 const { hasSessionBaseline } = require('./state');
 
@@ -100,14 +100,21 @@ function endExplain(proj, cfg, task) {
   }
   return lines;
 }
+
 const hasMoved = (proj, state) => proj.git && treeName(proj) !== state.tree;
+
+// The project in the working tree the state was last measured in; null when that tree is gone.
+function lastTree(proj, state) {
+  const dir = state.tree || proj.home;
+  return isWorkingTree(dir) ? { ...proj, dir } : null;
+}
 
 function followTree(proj, cfg, state, sessionId, now = Date.now()) {
   if (!hasMoved(proj, state)) return false;
   const { task, pause } = state;
   const explaining = Boolean(task && 'explainBaseline' in task);
-  const left = { ...proj, dir: state.tree || proj.home };
-  if (fs.existsSync(left.dir)) {
+  const left = lastTree(proj, state);
+  if (left) {
     if (explaining) endExplain(left, cfg, task);
     settlePause(left, cfg, state);
     if (!pause) noteAttempt(left, cfg, task);
@@ -115,6 +122,9 @@ function followTree(proj, cfg, state, sessionId, now = Date.now()) {
       at: now, sessions: state.sessions, pause: pause && { since: pause.since, baseline: pause.baseline },
       task: task && { startedAt: task.startedAt, baseline: task.baseline, attemptBaseline: task.attemptBaseline },
     };
+  } else if (explaining) {
+    delete task.explainBaseline; // what it was compared with is gone
+    task.explainUsed = true;
   }
   state.tree = treeName(proj);
   const saved = state.trees[state.tree] || {};

@@ -10,8 +10,7 @@ const { execFileSync } = require('child_process');
 const { setup, commit, lines, ctx } = require('./helpers');
 
 // Adds a worktree where the app puts them; `s.cwd` is not moved yet.
-function addWorktree(s) {
-  const dir = path.join(s.repo, '.claude', 'worktrees', 'wt1');
+function addWorktree(s, dir = path.join(s.repo, '.claude', 'worktrees', 'wt1')) {
   execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt1', dir], { cwd: s.repo, stdio: 'ignore' });
   return dir;
 }
@@ -96,4 +95,28 @@ test('a cwd in another repository leaves the project where it started', () => {
   fs.appendFileSync(path.join(other.repo, 'app.js'), lines(9, 'elsewhere'));
   assert.strictEqual(s.prompt('napisz to').code, 2);
   assert.strictEqual(s.state().task.title, 'parser');
+});
+
+test('a folder left behind by a removed worktree does not break the hooks', () => {
+  for (const pause of [false, true]) {
+    const s = setup();
+    s.prompt('/mentor:task parser');
+    const wt = addWorktree(s, path.join(s.root, 'wt-beside'));
+    s.cwd = wt;
+    if (pause) s.prompt('/mentor:off normalny tryb na chwilę');
+    else s.prompt('/mentor:mode explain');
+    s.cwd = s.repo;
+    execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: s.repo });
+    fs.mkdirSync(path.join(wt, 'node_modules'), { recursive: true }); // Windows often keeps the folder
+    assert.strictEqual(s.decision('Read', { file_path: path.join(s.repo, 'app.js') }), 'none');
+    const r = s.prompt('co dalej?');
+    assert.match(ctx(r) || '', /task: "parser"|PAUSED/, 'the prompt hook answers');
+    assert.strictEqual(s.state().tree, '', 'back in the first tree');
+    s.append('app.js', lines(5, 'after coming back'));
+    if (!pause) {
+      s.prompt('/mentor:mode practice');
+      assert.strictEqual(s.state().task.explainWork, 5, 'explain is counted from the return on');
+    }
+    assert.ok(!fs.existsSync(path.join(s.data, 'errors.log')), 'no hook error');
+  }
 });

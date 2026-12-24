@@ -28,6 +28,12 @@ function repoOf(dir) {
   }
 }
 
+// Whether `dir` is still the root of a working tree. A folder can outlive its worktree.
+function isWorkingTree(dir) {
+  const repo = repoOf(dir);
+  return Boolean(repo && pathKey(repo.top) === pathKey(path.resolve(dir)));
+}
+
 // Whether `dir` is in the working tree `top`. Runs before every tool call, so no git process.
 function isInTree(dir, top) {
   for (let d = path.resolve(dir); ; d = path.dirname(d)) {
@@ -113,4 +119,4 @@ function effectiveBase(proj, base, since = 0) {
   return { base: start, note };
 }
 
-module.exports = { EMPTY_TREE, git, project, treeName, headCommit, gitTry, effectiveBase };
+module.exports = { EMPTY_TREE, git, project, treeName, isWorkingTree, headCommit, gitTry, effectiveBase };
