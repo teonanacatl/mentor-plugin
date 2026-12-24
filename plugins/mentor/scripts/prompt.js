@@ -21,7 +21,8 @@ function handleCommand(ctx, name, args) {
   if (NEEDS_ENABLED.has(name) && !lib.isEnabled(cfg, proj, state)) {
     return context(lib.statusLine(cfg, proj, state), lib.t(cfg, 'inactive'));
   }
-  return COMMANDS[name]({ ...ctx, paused, task, save: () => lib.saveState(proj, state) }, args);
+  lib.logEvent(proj, 'command', { name });
+  return COMMANDS[name]({ ...ctx, paused, task, save: () => lib.saveState(proj, state), commands: Object.keys(COMMANDS) }, args);
 }
 
 // Whether the user has made an attempt: changed lines of code since the task (or else the
@@ -96,11 +97,12 @@ function main() {
   if (changed) lib.saveState(proj, state);
 
   // In a checkpoint long prompts are answers, and the status line already forbids help.
-  if (!pass && !SLASH_COMMAND.test(prompt) && !paused && !state.checkpoint && lib.asksForCode(cfg, prompt)) {
-    const a = attempt(ctx);
+  if (!pass && !SLASH_COMMAND.test(prompt) && !paused && !state.checkpoint) {
+    const rule = lib.gateRule(cfg, prompt);
+    const a = rule ? attempt(ctx) : { ok: true };
     if (!a.ok) {
       lib.logEvent(proj, 'gate_block', {
-        task: task ? task.title : null, mode: lib.modeOf(cfg, state), lines: a.n, ...lib.logText(cfg, prompt, 'prompt', 120),
+        task: task ? task.title : null, mode: lib.modeOf(cfg, state), lines: a.n, rule, ...lib.logText(cfg, prompt, 'prompt', 120),
       });
       const vars = { n: a.n, need: cfg.minLines, task: task ? task.title : '' };
       const why = lib.t(cfg, a.debug ? 'whyDebug' : task ? 'whyTask' : 'whySession', vars);

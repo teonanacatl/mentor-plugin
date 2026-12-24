@@ -42,7 +42,7 @@ test('a long prompt does not take seconds in the gate', () => {
   const script = `const lib = require(${JSON.stringify(lib)}); const cfg = lib.config();
     for (const p of ['I' + ' '.repeat(50000) + 'write the code', 'I need to ' + 'really '.repeat(8000) + 'write the code',
       '\\n'.repeat(20000) + 'napisz to', ' \\n'.repeat(20000) + 'napisz to', 'ERROR at foo.ts:12 cannot add the item\\n'.repeat(5000)]) {
-      const t = process.hrtime.bigint(); lib.asksForCode(cfg, p); console.log(Number((process.hrtime.bigint() - t) / 1000000n));
+      const t = process.hrtime.bigint(); lib.gateRule(cfg, p); console.log(Number((process.hrtime.bigint() - t) / 1000000n));
     }`;
   const times = execFileSync('node', ['-e', script], { env: s.env, encoding: 'utf8' }).trim().split('\n').map(Number);
   assert.ok(Math.max(...times) < 1500, `ms per prompt: ${times.join(', ')}`);

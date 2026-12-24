@@ -9,31 +9,36 @@ const B = '(?<![\\p{L}\\p{N}_])';
 const E = '(?![\\p{L}\\p{N}_])';
 // Built-in pattern for "do it for me" prompts, Polish (with and without diacritics) and English.
 // Imperatives only; questions are filtered out separately (see isQuestion).
-const DEFAULT_GATE = [
-  `${B}(napisz|zaimplementuj|zakoduj|wygeneruj|dopisz|przepisz|napraw|stw[oó]rz|utw[oó]rz|doko[nń]cz|uzupe[lł]nij|` +
-    `rozwi[aą][zż]|dodaj|zrefaktoryzuj|zrefaktoruj|przer[oó]b)${E}`,
-  `${B}popraw${E}(?!\\s+mnie)`,
-  `${B}(daj|poka[zż])\\s+(mi\\s+)?(ca[lł]y\\s+kod|gotowy\\s+kod|gotowca|gotowe|rozwi[aą]zanie)${E}`,
-  `${B}zr[oó]b\\s+(to|mi\\s+to|za\\s+mnie)${E}`, // "zrób mi review" is not a request for code
-  `${B}(mo[zż]esz|m[oó]g[lł]by[sś]|mog[lł]aby[sś])\\s+(mi\\s+)?(to\\s+)?(napisa[cć]|zaimplementowa[cć]|naprawi[cć]|poprawi[cć]|` +
-    `dopisa[cć]|stworzy[cć]|doko[nń]czy[cć]|zrobi[cć]|rozwi[aą]za[cć]|doda[cć]|przerobi[cć]|zrefaktoryzowa[cć])${E}`,
-  `${B}(napiszesz|naprawisz|poprawisz|zrobisz|dopiszesz)\\s+(mi|to)${E}`,
-  `${B}zmie[nń]\\s+(mi\\s+)?(to|ten|t[eę]|tego|go|j[aą])${E}`,
-  `${B}zr[oó]b\\s+reszt[eę]${E}`,
-  `${B}potrzebuj[eę]\\s+(gotowego|gotowy|ca[lł]ego|ca[lł]y)\\s+(kodu|kod|rozwi[aą]zania|rozwi[aą]zanie)${E}`,
-  `${B}(wy[sś]lij|pode[sś]lij|przy[sś]lij|wklej)\\s+(mi\\s+)?(ca[lł]y\\s+|gotowy\\s+|gotowe\\s+)?` +
-    `(kod|rozwi[aą]zanie|gotowca|implementacj[eę]|funkcj[eę]|klas[eę])${E}`,
-  `${B}(write|create|build|add|implement|refactor|rewrite|complete|generate|code|convert|change|update|make)\\s+(me\\s+)?` +
-    `(it|this|that|the|a|an|my|some|missing|new|up|these|those)${E}`,
-  `${B}code\\s+(it|this|that)\\s+up${E}`,
-  `${B}(give|send)\\s+me\\s+(the\\s+|a\\s+|an\\s+)?(\\w+\\s+)?(code|solution|implementation|fix|function|class|component|method|script|snippet|test)${E}`,
-  `${B}show\\s+me\\s+(the\\s+)?(solution|implementation|fixed\\s+code|full\\s+code|complete\\s+code)${E}`,
-  `${B}(fix|solve|finish)\\s+(it|this|that)${E}`,
-  `${B}(do|finish|write)\\s+the\\s+rest${E}`,
-  `${B}make\\s+it\\s+work${E}`,
-  `${B}(just|please)\\s+do\\s+it${E}`,
-  `${B}do\\s+it\\s+for\\s+me${E}`,
-].join('|');
+// The names go into the log, so the review can show which rule stops too much.
+const GATE_RULES = [
+  ['pl-order', `${B}(napisz|zaimplementuj|zakoduj|wygeneruj|dopisz|przepisz|napraw|stw[oó]rz|utw[oó]rz|doko[nń]cz|uzupe[lł]nij|` +
+    `rozwi[aą][zż]|dodaj|zrefaktoryzuj|zrefaktoruj|przer[oó]b)${E}`],
+  ['pl-popraw', `${B}popraw${E}(?!\\s+mnie)`],
+  ['pl-give', `${B}(daj|poka[zż])\\s+(mi\\s+)?(ca[lł]y\\s+kod|gotowy\\s+kod|gotowca|gotowe|rozwi[aą]zanie)${E}`],
+  ['pl-do-it', `${B}zr[oó]b\\s+(to|mi\\s+to|za\\s+mnie)${E}`], // "zrób mi review" is not a request for code
+  ['pl-can-you', `${B}(mo[zż]esz|m[oó]g[lł]by[sś]|mog[lł]aby[sś])\\s+(mi\\s+)?(to\\s+)?(napisa[cć]|zaimplementowa[cć]|naprawi[cć]|poprawi[cć]|` +
+    `dopisa[cć]|stworzy[cć]|doko[nń]czy[cć]|zrobi[cć]|rozwi[aą]za[cć]|doda[cć]|przerobi[cć]|zrefaktoryzowa[cć])${E}`],
+  ['pl-will-you', `${B}(napiszesz|naprawisz|poprawisz|zrobisz|dopiszesz)\\s+(mi|to)${E}`],
+  ['pl-change', `${B}zmie[nń]\\s+(mi\\s+)?(to|ten|t[eę]|tego|go|j[aą])${E}`],
+  ['pl-rest', `${B}zr[oó]b\\s+reszt[eę]${E}`],
+  ['pl-need', `${B}potrzebuj[eę]\\s+(gotowego|gotowy|ca[lł]ego|ca[lł]y)\\s+(kodu|kod|rozwi[aą]zania|rozwi[aą]zanie)${E}`],
+  ['pl-send', `${B}(wy[sś]lij|pode[sś]lij|przy[sś]lij|wklej)\\s+(mi\\s+)?(ca[lł]y\\s+|gotowy\\s+|gotowe\\s+)?` +
+    `(kod|rozwi[aą]zanie|gotowca|implementacj[eę]|funkcj[eę]|klas[eę])${E}`],
+  ['en-order', `${B}(write|create|build|add|implement|refactor|rewrite|complete|generate|code|convert|change|update|make)\\s+(me\\s+)?` +
+    `(it|this|that|the|a|an|my|some|missing|new|up|these|those)${E}`],
+  ['en-code-up', `${B}code\\s+(it|this|that)\\s+up${E}`],
+  ['en-give', `${B}(give|send)\\s+me\\s+(the\\s+|a\\s+|an\\s+)?(\\w+\\s+)?(code|solution|implementation|fix|function|class|component|method|script|snippet|test)${E}`],
+  ['en-show', `${B}show\\s+me\\s+(the\\s+)?(solution|implementation|fixed\\s+code|full\\s+code|complete\\s+code)${E}`],
+  ['en-fix', `${B}(fix|solve|finish)\\s+(it|this|that)${E}`],
+  ['en-rest', `${B}(do|finish|write)\\s+the\\s+rest${E}`],
+  ['en-work', `${B}make\\s+it\\s+work${E}`],
+  ['en-do-it', `${B}(just|please)\\s+do\\s+it${E}`],
+  ['en-for-me', `${B}do\\s+it\\s+for\\s+me${E}`],
+];
+const DEFAULT_GATE = GATE_RULES.map(([, pattern]) => pattern).join('|');
+
+// Which rule matches at this place of a sentence.
+const ruleAt = (text) => (GATE_RULES.find(([, pattern]) => new RegExp(`^(?:${pattern})`, 'iu').test(text)) || ['unknown'])[0];
 
 // What may be asked for although the verb is on the list: things that are not the user's code. Read
 // right after the verb. A closed list on purpose: whatever is not on it still stops.
@@ -143,10 +148,10 @@ function isQuestion(sentence, re) {
   return Boolean(m && m.index > 0); // "napisz to?" starts with the order itself
 }
 
-// True when some sentence of the prompt asks the assistant to do the work. A match counts unless the
+// The rule by which some sentence of the prompt asks for ready-made code, or null. A match counts unless the
 // sentence is an information question, the verb belongs to the user ("I need to implement…") or
 // what is asked for is not code ("create a commit").
-function asksForCode(cfg, prompt) {
+function gateRule(cfg, prompt) {
   const re = gate(cfg);
   const all = gate(cfg, 'g');
   // Clauses, not just sentences: "I give up, write it" and "I tried; now fix it" hold two.
@@ -154,15 +159,17 @@ function asksForCode(cfg, prompt) {
     .replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n') // long runs of blanks make the patterns below slow
     .split(/(?<=[.!?…;,:])\s+|\n+|\s+(?=(but|so|ale|wi[eę]c|tylko)\s)/iu)
     .filter((s) => s && s.trim() && !/^(but|so|ale|wi[eę]c|tylko)$/iu.test(s.trim()));
-  return sentences.some((s, i) => {
-    if (!re.test(s) || isQuestion(s, re)) return false;
-    return [...s.matchAll(all)].some((m) => {
-      if (firstPerson(s.slice(0, m.index))) return false;
+  for (const [i, s] of sentences.entries()) {
+    if (!re.test(s) || isQuestion(s, re)) continue;
+    for (const m of s.matchAll(all)) {
+      if (firstPerson(s.slice(0, m.index))) continue;
+      if (cfg.gateRegex) return 'custom';
       // The object may stand in the next clause: "Napisz mi, co robi ta funkcja".
       const after = `${s.slice(m.index + m[0].length)} ${sentences[i + 1] || ''}`;
-      return Boolean(cfg.gateRegex) || !isNotCode(m[0], after);
-    });
-  });
+      if (!isNotCode(m[0], after)) return ruleAt(s.slice(m.index));
+    }
+  }
+  return null;
 }
 
-module.exports = { DEFAULT_GATE, readPrompt, withoutPasteTags, stripPasted, gate, isQuestion, asksForCode };
+module.exports = { DEFAULT_GATE, readPrompt, withoutPasteTags, stripPasted, gate, isQuestion, gateRule };

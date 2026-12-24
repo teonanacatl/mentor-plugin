@@ -36,7 +36,7 @@ function progress({ cfg, proj, state, now, task, save }, args) {
     `\n${status}`, lib.t(cfg, 'progress', { lines: lines.join('\n'), file: lib.PROGRESS_FILE }));
 }
 
-function reviewWeek({ cfg, proj, state, now, task, save }, args) {
+function reviewWeek({ cfg, proj, state, now, task, save, commands }, args) {
   if (task) save();
   const days = Math.max(1, parseInt(args, 10) || 7);
   const j = lib.journalStats(now);
@@ -44,7 +44,9 @@ function reviewWeek({ cfg, proj, state, now, task, save }, args) {
     `Today is ${lib.localDate(now)}. Repetition items due today or earlier: ${lib.dueRepeats(now)}. ` +
     `Transfer exercises due: ${j.transfers.due}.\n` +
     `Focus topics set by the user: ${cfg.focusTopics || 'none'}\n${lib.statusLine(cfg, proj, state)}`;
-  return context(lib.stats(days, lib.CONTEXT_LIMIT - rest.length) + rest);
+  // Turning mentor mode on and off per repo makes sense only with activation = marker.
+  const names = commands.filter((c) => cfg.activation === 'marker' || !['enable', 'disable'].includes(c));
+  return context(lib.stats(days, lib.CONTEXT_LIMIT - rest.length, names) + rest);
 }
 
 function whatsNew({ cfg, proj, state, now, task, save }, args) {

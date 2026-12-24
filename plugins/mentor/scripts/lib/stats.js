@@ -38,8 +38,29 @@ function skillLines() {
   ];
 }
 
+// What the pilot of a rule or a command is judged by: which gate rule stops wrongly, and which
+// commands nobody uses.
+function usageLines(events, commands) {
+  const tally = (list, key) => {
+    const n = new Map();
+    for (const e of list) n.set(e[key], (n.get(e[key]) || 0) + 1);
+    return n;
+  };
+  const show = (map, text) => [...map].sort((a, b) => b[1] - a[1]).map(text).join(', ');
+  const stops = events.filter((e) => e.type === 'gate_block' && e.rule);
+  const takenBack = new Set(events.filter((e) => e.type === 'false_block').map((e) => e.blockedAt));
+  const wrong = tally(stops.filter((e) => takenBack.has(e.ts)), 'rule');
+  const ever = tally(readEvents(0).filter((e) => e.type === 'command'), 'name');
+  const never = commands.filter((c) => !ever.has(c));
+  return {
+    rules: stops.length ? [`  - gate stops by rule (false ones in brackets): ${show(tally(stops, 'rule'), ([r, n]) => `${r} ${n} (${wrong.get(r) || 0})`)}`] : [],
+    commands: commands.length ? [`- commands used: ${show(tally(events.filter((e) => e.type === 'command'), 'name'), ([c, n]) => `${c} ${n}`) || 'none'}` +
+      (never.length ? `; never used in the whole log: ${never.join(', ')}` : '')] : [],
+  };
+}
+
 // Plain-text summary of the last `days` days for the weekly review, in at most `room` characters.
-function stats(days, room = CONTEXT_LIMIT) {
+function stats(days, room = CONTEXT_LIMIT, commands = []) {
   const events = readEvents(Date.now() - days * 86400000);
   // Two repos with the same folder name get a short id so they do not blend together.
   const ids = {};
@@ -72,6 +93,7 @@ function stats(days, room = CONTEXT_LIMIT) {
     Date.parse(p.ts) >= Date.parse(b.ts) && Date.parse(p.ts) - Date.parse(b.ts) <= 5 * 60000)).length;
   const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : 'n/a');
   const j = journalStats(Date.now() - days * 86400000);
+  const usage = usageLines(events, commands);
   const lines = [
     `[mentor] Stats for the last ${days} days (from ${EVENTS_FILE}):`,
     `- tasks started: ${count('task_start')}, closed: ${done.length}, abandoned: ${count('task_abandoned')}, work time on closed tasks: ${workMinutes} min`,
@@ -81,6 +103,7 @@ function stats(days, room = CONTEXT_LIMIT) {
       `mean highest hint level (own work only): ${alone.length ? (alone.reduce((s, d) => s + (d.hint || 0), 0) / alone.length).toFixed(1) : 'n/a'}`,
     `  - false blocks (/mentor:wrong): ${count('false_block')} of ${blocks.length} gate stops (${pct(count('false_block'), blocks.length)}); ` +
       `stops followed by a pause within 5 min: ${overridden} (${pct(overridden, blocks.length)})`,
+    ...usage.rules,
     `  - pauses per closed task: ${done.length ? (pauses.length / done.length).toFixed(1) : 'n/a'}`,
     `  - delayed recall (quizzes in the journal): ${j.quizzes.length ? newest(j.quizzes.map((q) => `${q.date} ${q.score}`), 8, ', ') : 'none'}`,
     `  - transfer exercises: ${j.transfers.solvedAlone} solved alone, ${j.transfers.withHints} with hints, ` +
@@ -100,6 +123,7 @@ function stats(days, room = CONTEXT_LIMIT) {
     `- answers with a large block of new code while mentor mode was active: ${chat.length}` +
       (chat.length ? ` (${newest(chat.map((c) => `${c.lines} lines at hint ${c.hint}/${MAX_HINT}`), 6, ', ')})` : ''),
     `- what's-new checks: ${count('whats_new')}`,
+    ...usage.commands,
     `- mentor mode disabled for a repo (/mentor:disable): ${count('disable')}`,
     `- pauses (/mentor:off): ${pauses.length}`,
   ];
