@@ -27,6 +27,16 @@ test('outcome measures: overridden stops, recall from quizzes, transfer results'
   assert.match(review, /Transfer exercises due: 1/);
 });
 
+test('a quiz without a score does not take the score of the next one', () => {
+  const s = setup();
+  fs.mkdirSync(s.data, { recursive: true });
+  fs.writeFileSync(path.join(s.data, 'LEARNING.md'), [
+    '## Quiz 2999-01-01', '- rxjs: interrupted', '', '## 2999-01-02 — other entry', '- hints: 0/4', '',
+    '## Quiz 2999-01-08', '- score: 3/4',
+  ].join('\n'));
+  assert.match(ctx(s.prompt('/mentor:review-week')), /delayed recall \(quizzes in the journal\): 2999-01-08 3\/4\n/);
+});
+
 test('comprehension checks recorded in the journal are summed per topic', () => {
   const s = setup();
   fs.mkdirSync(s.data, { recursive: true });

@@ -1341,8 +1341,11 @@ function journalStats(sinceMs, now = Date.now()) {
   const since = localDate(sinceMs);
   const today = localDate(now);
   const quizzes = [];
-  const re = /^## Quiz (\d{4}-\d{2}-\d{2})[\s\S]*?^- score: (\d+\s*\/\s*\d+)/gm;
-  for (const m of text.matchAll(re)) if (m[1] >= since) quizzes.push({ date: m[1], score: m[2].replace(/\s/g, '') });
+  for (const section of text.split(/^(?=## )/m)) {
+    const quiz = section.match(/^## Quiz (\d{4}-\d{2}-\d{2})/);
+    const score = section.match(/^- score: (\d+\s*\/\s*\d+)/m);
+    if (quiz && score && quiz[1] >= since) quizzes.push({ date: quiz[1], score: score[1].replace(/\s/g, '') });
+  }
   const t = { solvedAlone: 0, withHints: 0, notSolved: 0, skipped: 0, open: 0, due: 0 };
   for (const line of text.split('\n')) {
     if (!/^\s*- \[[ x]\] transfer:/.test(line)) continue;
@@ -1359,19 +1362,20 @@ function journalStats(sinceMs, now = Date.now()) {
 
 // The user's explicit topic profile, read from the Leitner boxes: what they already have
 // (box 4–5 or mastered) and what is still weak (box 1). Claude adapts the size of its steps.
+// The last entry of a topic counts: a mastered topic that came back as box 1 is weak again.
 function topicProfile() {
-  const strong = [];
-  const weak = [];
+  const topics = new Map();
   for (const line of readJournal().split('\n')) {
-    const m = line.match(/^\s*- (\[([ x])\] )?repeat:\s*(.+?)\s*(\((.*)\))?\s*$/);
+    const m = line.match(/^\s*- (?:\[([ x])\] )?repeat:\s*(.+?)\s*(?:\(([^()]*\b(?:box|due|mastered)\b[^()]*)\))?\s*$/);
     if (!m) continue;
-    const topic = m[3].trim();
-    const box = Number(((m[5] || '').match(/box (\d)/) || [])[1] || 1);
-    if (m[2] === 'x' || box >= 4) strong.push(topic);
-    else if (box <= 1) weak.push(topic);
+    const key = m[2].toLowerCase();
+    const box = Number(((m[3] || '').match(/box (\d)/) || [])[1] || 1);
+    topics.delete(key); // so the order follows the last entries
+    topics.set(key, { name: m[2], strong: m[1] === 'x' || box >= 4, weak: box <= 1 });
   }
-  const uniq = (xs) => [...new Set(xs)].slice(-6);
-  return { strong: uniq(strong), weak: uniq(weak.filter((w) => !strong.includes(w))) };
+  const all = [...topics.values()];
+  const names = (list) => list.map((x) => x.name).slice(-6);
+  return { strong: names(all.filter((x) => x.strong)), weak: names(all.filter((x) => !x.strong && x.weak)) };
 }
 
 function appendLearning(entry) {

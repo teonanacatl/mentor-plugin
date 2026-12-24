@@ -99,6 +99,20 @@ test('a stale state lock does not block a prompt', () => {
   assert.ok(!fs.existsSync(lock), 'the lock is released after the prompt');
 });
 
+test('the topic profile keeps names with parentheses and follows the newest entry of a topic', () => {
+  const s = setup();
+  fs.mkdirSync(s.data, { recursive: true });
+  fs.writeFileSync(path.join(s.data, 'LEARNING.md'), [
+    '- [ ] repeat: Observable (RxJS) (box 4, due 2999-01-01)',
+    '- [x] repeat: closures (mastered 2026-01-01)',
+    '- [x] repeat: DI (box 1, due 2026-02-01)',
+    '- [ ] repeat: closures (box 1, due 2999-01-01)',
+    '- [ ] repeat: DI (box 4, due 2999-01-01)',
+    '- [ ] repeat: signals',
+  ].join('\n'));
+  assert.match(ctx(s.start()), /already knows Observable \(RxJS\), DI; still weak: closures, signals\./);
+});
+
 test('session start passes the topic profile from the Leitner boxes', () => {
   const s = setup();
   fs.mkdirSync(s.data, { recursive: true });
