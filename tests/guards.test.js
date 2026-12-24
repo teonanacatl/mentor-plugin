@@ -236,3 +236,31 @@ test("a project's .claude/ is team work: free in a pause, logged; settings and t
   }
   assert.strictEqual(s.events().filter((e) => e.type === 'persist_write').length, 2, 'mkdir and git add of .claude/commands');
 });
+
+test('an escaped quote does not hide the command after it', () => {
+  assert.ok(looksLikeWrite("cat it\\'s.txt; rm src/a.js; echo it\\'s"));
+  assert.ok(looksLikeWrite('echo \\"; rm src/a.js; echo \\"'));
+  assert.ok(isTamper("cat it\\'s.txt; rm ~/.claude/settings.json; echo it\\'s"));
+  assert.ok(!looksLikeWrite('git commit -m "say \\"rm it\\" once"'), 'an escaped quote inside a string does not end it');
+});
+
+test('in PowerShell a backslash before a quote does not escape it', () => {
+  const s = setup();
+  const list = 'Get-ChildItem "C:\\src\\"; Remove-Item "C:\\src\\a.js"';
+  assert.strictEqual(s.decision('PowerShell', { command: list }), 'ask');
+  assert.strictEqual(s.decision('PowerShell', { command: 'Get-ChildItem "~\\.claude\\"; Remove-Item "~\\.claude\\settings.json"' }), 'deny');
+  assert.strictEqual(s.decision('mcp__shell__execute_command', { command: 'Get-ChildItem "~\\.claude\\"; Remove-Item "~\\.claude\\settings.json"' }),
+    'deny', 'an MCP tool does not say which shell it is');
+  assert.strictEqual(s.decision('PowerShell', { command: 'git commit -m "say `"Remove-Item x`" once"' }), 'none');
+  assert.strictEqual(s.decision('PowerShell', { command: 'Get-ChildItem "C:\\src\\"' }), 'none');
+});
+
+test('text handed to Invoke-Expression or piped into a shell is a program', () => {
+  for (const cmd of ['Invoke-Expression "Set-Content src/ip.js x"', "iex 'Remove-Item src/ip.js'", 'iex("Remove-Item src/ip.js")',
+    '"Remove-Item src/ip.js" | iex', "echo 'rm src/ip.js' | sh"]) {
+    assert.ok(looksLikeWrite(cmd), `should flag: ${cmd}`);
+  }
+  for (const cmd of ['git commit -m "rm the old parser" && node --version', 'git log --grep "rm " | head -3']) {
+    assert.ok(!looksLikeWrite(cmd), `should pass: ${cmd}`);
+  }
+});

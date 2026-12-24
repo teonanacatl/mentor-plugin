@@ -93,7 +93,14 @@ function isLastingInstruction(file, cwd) {
 
 // Checked with quoted strings removed, so `jq 'select(.n > 0)'` or `node -e "a > 0"` is not a redirect.
 const REDIRECT = /(^|[^0-9&<>=-])>(>|\|)?\s*[^\s&|>]/;
-const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
+// An escape outside quotes is matched too, so `it\'s` does not open a string. PowerShell escapes with
+// a backtick: there `"C:\src\"` ends at its second quote.
+const QUOTED = {
+  bash: /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g,
+  powershell: /`[\s\S]|"(?:`[\s\S]|[^"`])*"|'[^']*'/g,
+};
+const RUNS_INSIDE = { bash: /\$\(|`/, powershell: /\$\(/ };
+const replaceQuoted = (command, shell, fn) => command.replace(QUOTED[shell], (q) => (/^["']/.test(q) ? fn(q) : q));
 const FLAG_WRITE = /(^|\s)--(write|fix)\b/;
 
 const WRITE_PATTERNS = [
@@ -118,7 +125,7 @@ const WRITE_PATTERNS = [
 ];
 
 // Programs that run code given to them as text (`node -e "…"`, `sh -c "…"`, a heredoc).
-const INTERPRETER = /(^|[\s(\\/])(node|deno|bun|tsx|ts-node|python[\d.]*|py|ruby|perl|php|(ba|z|da|k)?sh|pwsh|powershell|cmd|eval)(\.exe)?(?=\s|$)/i;
+const INTERPRETER = /(^|[\s(\\/])(node|deno|bun|tsx|ts-node|python[\d.]*|py|ruby|perl|php|(ba|z|da|k)?sh|pwsh|powershell|cmd|eval|iex|invoke-expression)(\.exe)?(?=[\s(]|$)/i;
 const HEREDOC = /(<<-?\s*(["']?)([\w-]+)\2[^\n]*)\n[\s\S]*?\n\s*\3(?![\w-])/g;
 
 // `2>&1` and `> /dev/null` write no file.
@@ -128,25 +135,30 @@ const withoutHarmlessRedirects = (command) => String(command || '')
 
 // The commands of a command line, cut at ; | & and new lines but not inside quotes. `hidden` has
 // the quoted text left out. A double-quoted "$(…)" runs what is inside, so it is cut as well.
-function splitCommand(command) {
+// `piped`: the output goes into the next command.
+function splitCommand(command, shell) {
   const quotes = [];
-  const masked = command.replace(QUOTED, (q) => (q[0] === '"' && /\$\(|`/.test(q) ? q : `\0${quotes.push(q) - 1}\0`));
-  return masked.split(/&&|\|\||[;|&\n]/).map((part) => ({
-    text: part.replace(/\0(\d+)\0/g, (_, i) => quotes[i]),
+  const masked = replaceQuoted(command, shell, (q) => (q[0] === '"' && RUNS_INSIDE[shell].test(q) ? q : `\0${quotes.push(q) - 1}\0`));
+  const parts = masked.split(/(&&|\|\||[;|&\n])/); // the separators stand at the odd places
+  return parts.filter((_, i) => i % 2 === 0).map((part, i) => ({
+    text: part.replace(/\0(\d+)\0/g, (_, q) => quotes[q]),
     hidden: part.replace(/\0\d+\0/g, '""'),
+    piped: parts[2 * i + 1] === '|',
   }));
 }
 
 // `isCode`: the text is code or a command line handed to a tool that runs it.
-function looksLikeWrite(command, isCode = false) {
+function looksLikeWrite(command, isCode = false, shell = 'bash') {
   let cleaned = withoutHarmlessRedirects(command);
   // A heredoc is data for `git commit -F -` or `cat`, but a program for an interpreter.
-  const script = isCode || (cleaned.includes('<<') && splitCommand(cleaned).some((c) => INTERPRETER.test(c.hidden)));
+  const script = isCode || (cleaned.includes('<<') && splitCommand(cleaned, shell).some((c) => INTERPRETER.test(c.hidden)));
   if (!script) cleaned = cleaned.replace(HEREDOC, '$1');
-  const unquoted = cleaned.replace(QUOTED, '""');
+  const unquoted = replaceQuoted(cleaned, shell, () => '""');
   if (REDIRECT.test(unquoted) || FLAG_WRITE.test(unquoted)) return true;
   // Quoted text is data too (a commit message, a search pattern), unless an interpreter runs it.
-  const run = script ? cleaned : splitCommand(cleaned).map((c) => (INTERPRETER.test(c.hidden) ? c.text : c.hidden)).join(';');
+  const runs = (c) => Boolean(c) && INTERPRETER.test(c.hidden);
+  const run = script ? cleaned : splitCommand(cleaned, shell)
+    .map((c, i, all) => (runs(c) || (c.piped && runs(all[i + 1])) ? c.text : c.hidden)).join(';');
   return WRITE_PATTERNS.some((re) => re.test(run));
 }
 
@@ -176,10 +188,10 @@ const SAFE_READERS = new Set([
 ]);
 const GIT_READS = /^(status|log|diff|show|ls-files|rev-parse|blame|grep|config\s+(--get|-l|--list))\b/;
 
-function isSafeRead(command) {
+function isSafeRead(command, shell = 'bash') {
   const cleaned = withoutHarmlessRedirects(command);
-  if (REDIRECT.test(cleaned.replace(QUOTED, '""'))) return false;
-  for (const { text } of splitCommand(cleaned)) {
+  if (REDIRECT.test(replaceQuoted(cleaned, shell, () => '""'))) return false;
+  for (const { text } of splitCommand(cleaned, shell)) {
     const seg = text.trim().replace(/^(\w+=\S*\s+)+/, '');
     if (!seg) continue;
     const [first, ...rest] = seg.split(/\s+/);
@@ -193,18 +205,18 @@ function isSafeRead(command) {
 }
 
 // A shell command that could change mentor's own state, the settings or the installed plugins.
-function isTamper(command) {
+function isTamper(command, shell = 'bash') {
   const cmd = String(command || '');
   if (PLUGIN_CLI.test(cmd)) return true;
   if (MARKER.test(cmd) && REMOVES.test(cmd)) return true;
   const slashes = (s) => windowsDrives(process.platform === 'win32' ? s.toLowerCase() : s).replace(/\\/g, '/');
   const touches = PROTECTED_IN_SHELL.some((re) => re.test(cmd)) || SETTINGS_APART(cmd) ||
     slashes(cmd).includes(slashes(lib.DATA_DIR)) || slashes(cmd).includes(slashes(configDir()));
-  return touches && !isSafeRead(cmd);
+  return touches && !isSafeRead(cmd, shell);
 }
 
 // A shell command that writes lasting instructions for Claude (for the pause log).
-const writesLasting = (cmd) => LASTING_IN_SHELL.test(cmd) && (looksLikeWrite(cmd) || /\b(mkdir|git\s+add)\b/.test(cmd));
+const writesLasting = (cmd, shell) => LASTING_IN_SHELL.test(cmd) && (looksLikeWrite(cmd, false, shell) || /\b(mkdir|git\s+add)\b/.test(cmd));
 
 // MCP tool names are split into words, so `fileWrite`, `apply_diff` and `start-process` are read.
 const MCP_WRITE = new Set(['write', 'edit', 'create', 'move', 'delete', 'remove', 'rename', 'patch', 'replace', 'insert',
@@ -304,10 +316,14 @@ function main() {
   const mcpTargets = isMcp ? mcpWriteTargets(tool, toolInput) : [];
   const commands = SHELL_TOOLS.has(tool) ? [String(toolInput.command || '')] : isMcp ? mcpCommands(tool, toolInput) : [];
 
+  // An MCP tool does not say which shell it starts: a command is read both ways.
+  const shells = tool === 'PowerShell' ? ['powershell'] : isMcp ? ['bash', 'powershell'] : ['bash'];
+  const inAnyShell = (test) => (c) => shells.some((shell) => test(c, shell));
+
   // Tampering is refused even during a pause.
   const tampered = (editFile && isProtectedPath(editFile, cwd)) ||
     mcpTargets.some((p) => isProtectedPath(p, cwd)) ||
-    commands.some(isTamper);
+    commands.some(inAnyShell(isTamper));
   if (tampered) {
     const target = editFile || mcpTargets[0];
     lib.logEvent(proj, 'tamper_block', { tool, ...(target ? { target } : lib.logText(cfg, commands.join(' '), 'command', 120)) });
@@ -318,7 +334,7 @@ function main() {
     // Allowed, but the weekly review sees lasting instructions written while mentor mode was off.
     const lasting = [editFile, ...mcpTargets].filter((f) => f && isLastingInstruction(f, cwd));
     for (const f of lasting) lib.logEvent(proj, 'persist_write', { tool, file: f });
-    for (const c of commands.filter(writesLasting)) {
+    for (const c of commands.filter(inAnyShell(writesLasting))) {
       lib.logEvent(proj, 'persist_write', { tool, file: '(shell command)', ...lib.logText(cfg, c, 'command', 120) });
     }
     process.exit(0);
@@ -347,7 +363,7 @@ function main() {
   // In explain mode Claude writes on purpose; with a scope only commands naming the scope are guarded.
   const mode = lib.modeOf(cfg, state);
   const prefixes = state.task && state.task.scope ? lib.scopePrefixes(state.task.scope) : null;
-  const guarded = (c) => mode !== 'explain' && looksLikeWrite(c, isMcp) &&
+  const guarded = (c) => mode !== 'explain' && inAnyShell((cmd, shell) => looksLikeWrite(cmd, isMcp, shell))(c) &&
     (!prefixes || prefixes.length < state.task.scope.length || prefixes.some((p) => c.replace(/\\/g, '/').includes(p)));
   if (cfg.bashGuard !== 'off' && commands.some(guarded)) {
     if (cfg.bashGuard === 'deny') {
