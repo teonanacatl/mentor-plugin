@@ -3,6 +3,20 @@
 Versions follow the `version` field of `plugins/mentor/.claude-plugin/plugin.json`. Earlier
 versions are described in the git history.
 
+## 0.8.1 (2026-12-24)
+
+Documentation only. No change in behaviour.
+
+### Added
+
+- A README in the plugin folder: three examples, what each hook runs, what stays on your disk and
+  where to report problems.
+
+### Changed
+
+- The main README starts with what the plugin does and how to install it, and compares it with the
+  built-in Learning output style.
+
 ## 0.8.0 (2026-12-24)
 
 What the four-week pilot needs to be judged. Features are frozen from here until it ends.

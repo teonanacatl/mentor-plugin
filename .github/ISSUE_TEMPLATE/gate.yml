@@ -1,0 +1,40 @@
+name: The try-first gate got a prompt wrong
+description: It stopped a prompt that did not ask for code, or let through one that did
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The gate is a pattern in Polish and English, so the exact wording matters. Issues are
+        public: change names and details, but keep the sentence.
+
+        If you are stuck now, `/mentor:wrong` lets your next prompt through.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What did the gate do?
+      options:
+        - It stopped a prompt that did not ask for code
+        - It let through a request for ready-made code
+    validations:
+      required: true
+  - type: textarea
+    id: prompt
+    attributes:
+      label: The prompt
+      placeholder: Write me a short summary of what this module does.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: context
+    attributes:
+      label: Mode and scope
+      description: The kind of work, and whether the task had a `--mine` scope (then the gate is off).
+      placeholder: practice, no scope
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      placeholder: 0.8.1
+    validations:
+      required: true

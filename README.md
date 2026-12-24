@@ -1,4 +1,16 @@
-# mentor — a Claude Code plugin that teaches instead of doing
+# mentor: a Claude Code plugin that teaches instead of doing
+
+Mark the part of a task you want to learn from. You write it, Claude hints and reviews, and hooks
+block it from editing that part. The routine rest it can write for you.
+
+```
+/plugin marketplace add teonanacatl/mentor-plugin
+/plugin install mentor@mentor-plugin
+```
+
+Then start with `/mentor:task <title> --mine src/parser/**`.
+
+## Why
 
 Using an AI assistant can make you faster and, at the same time, worse at programming. In
 Anthropic's study on [how AI assistance affects coding skills](https://www.anthropic.com/research/AI-assistance-coding-skills)
@@ -32,16 +44,26 @@ part you chose to write yours.
 
 How each layer works and by which rule: [docs/how-it-works.md](docs/how-it-works.md).
 
-## Install
+## How it differs from the Learning output style
 
-From GitHub:
+Claude Code has a built-in [Learning style](https://code.claude.com/docs/en/output-styles) that
+leaves `TODO(human)` markers for you to fill in. If that is enough for you, use it: there is nothing
+to install.
 
-```
-/plugin marketplace add teonanacatl/mentor-plugin
-/plugin install mentor@mentor-plugin
-```
+| | Learning style | mentor |
+| --- | --- | --- |
+| Who picks your part | Claude | you, with `--mine` |
+| What keeps it yours | an instruction | an instruction, and hooks that deny edits |
+| Where Claude stops | at a `TODO(human)` marker | at your files, then helps in four levels, one per call |
+| Progress over time | not tracked | checkpoints, hint levels and check questions per topic |
 
-Locally, for a single session:
+On the plugin's own [eval suite](docs/evals.md) Claude keeps to the rules in all 55 runs with the
+plugin; without it the mean score is 0.24. That shows the rules hold, not that you learn more. For
+that there are the [measures](docs/measures.md).
+
+## Setup
+
+The two commands at the top install it from GitHub. Locally, for a single session:
 
 ```
 claude --plugin-dir ./plugins/mentor
