@@ -25,6 +25,7 @@ const IDLE_MS = 60 * 60000;
 const CONTEXT_LIMIT = 9500;
 const MAX_UNTRACKED_BYTES = 512 * 1024;
 const SESSIONS_KEPT = 5;
+const TREES_KEPT = 4;
 // From this pause of the day on, /mentor:off wants a longer reason.
 const PAUSES_BEFORE_LONG_REASON = 2;
 const LONG_REASON = 40;
@@ -431,23 +432,41 @@ function git(dir, args) {
   });
 }
 
+const pathKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+
+// The working tree a directory is in and the git dir its worktrees share; null outside git.
+function repoOf(dir) {
+  try {
+    const [top, common] = git(dir, ['rev-parse', '--show-toplevel', '--git-common-dir']).split('\n');
+    return top ? { top: path.resolve(top), common: pathKey(fs.realpathSync.native(path.resolve(dir, common))) } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether `dir` is in the working tree `top`. Runs before every tool call, so no git process.
+function isInTree(dir, top) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (pathKey(d) === pathKey(top)) return true;
+    if (path.dirname(d) === d || fs.existsSync(path.join(d, '.git'))) return false;
+  }
+}
+
 // The project is the repository root, so a session opened in repo/src shares the task and the
 // pause with one opened in repo/. Outside git it is the project directory itself.
+// `home` is where the session started and names the project; `dir` is the working tree the
+// session is in now, another one after it has moved to a worktree of the same repository.
 function project(input) {
   const start = path.resolve(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
-  let dir = start;
-  let isGit = false;
-  try {
-    const top = git(start, ['rev-parse', '--show-toplevel']).trim();
-    if (top) {
-      dir = path.resolve(top);
-      isGit = true;
-    }
-  } catch {
-    // not a git work tree
+  const repo = repoOf(start);
+  const home = repo ? repo.top : start;
+  let dir = home;
+  if (repo && input.cwd && !isInTree(input.cwd, home)) {
+    const here = repoOf(input.cwd);
+    if (here && here.common === repo.common && pathKey(here.top) !== pathKey(home)) dir = here.top;
   }
-  const key = process.platform === 'win32' ? dir.toLowerCase() : dir;
-  return { dir, key, id: sha1(key).slice(0, 10), name: path.basename(dir), git: isGit };
+  const key = pathKey(home);
+  return { home, dir, key, id: sha1(key).slice(0, 10), name: path.basename(home), git: Boolean(repo) };
 }
 
 // One state file per project: two sessions in different repos never overwrite each other.
@@ -479,6 +498,7 @@ function loadState(proj) {
     // Explain is per task only (0.7.1): an old repo-wide explain becomes the default again.
     mode: MODES.includes(s.mode) && s.mode !== 'explain' ? s.mode : null,
     passOnce: Boolean(s.passOnce), checkpoint: s.checkpoint || null,
+    tree: s.tree || '', trees: s.trees || {},
   };
 }
 
@@ -720,7 +740,7 @@ function pruneEvents(cfg, now = Date.now()) {
 
 // Mentor mode applies here: always, or with activation = marker only after /mentor:enable or a .mentor file.
 function isEnabled(cfg, proj, state) {
-  return cfg.activation === 'always' || state.enabled || fs.existsSync(path.join(proj.dir, MARKER));
+  return cfg.activation === 'always' || state.enabled || fs.existsSync(path.join(proj.home, MARKER));
 }
 
 function isPaused(state) {
@@ -732,18 +752,23 @@ function isActive(cfg, proj, state) {
   return isEnabled(cfg, proj, state) && !isPaused(state);
 }
 
+// Remembers that the task has the user's attempt, before the lines it is counted from move.
+function noteAttempt(proj, cfg, task) {
+  if (task && proj.git && !task.attempted && attemptLines(proj, cfg, task.attemptBaseline || task.baseline) >= cfg.minLines) {
+    task.attempted = true;
+  }
+}
+
 // Starts a pause. The user's work so far stays theirs (it opens the gate if it is enough), and a
 // snapshot marks where the pause began, so what appears during it is told apart later.
 function startPause(proj, cfg, state, reason, until, indefinite = false) {
   const task = state.task;
   // Explain stops at the pause, or the same lines would count as explainWork and pausedWork.
   if (task) endExplain(proj, cfg, task);
-  if (task && proj.git && !task.attempted && attemptLines(proj, cfg, task.attemptBaseline || task.baseline) >= cfg.minLines) {
-    task.attempted = true;
-  }
-  const { baseline, lines } = state.pause || {};
+  noteAttempt(proj, cfg, task);
+  const { baseline, lines, since } = state.pause || {};
   state.pause = {
-    until, reason, baseline: baseline || (proj.git ? compact(snapshot(proj, cfg)) : null),
+    since: since || Date.now(), until, reason, baseline: baseline || (proj.git ? compact(snapshot(proj, cfg)) : null),
     ...(lines ? { lines } : {}), ...(indefinite ? { indefinite: true } : {}),
   };
 }
@@ -814,6 +839,46 @@ function endExplain(proj, cfg, task) {
     task.explainFiles = [...new Set([...(task.explainFiles || []), ...files])];
   }
   return lines;
+}
+
+// The points the user's work is measured from belong to one working tree. When the session moves
+// to another worktree the task, the hints and the pause go along; the points are put away with
+// the tree and taken out again when the session comes back.
+const treeName = (proj) => (proj.dir === proj.home ? '' : proj.dir);
+const hasMoved = (proj, state) => proj.git && treeName(proj) !== state.tree;
+
+function followTree(proj, cfg, state, sessionId, now = Date.now()) {
+  if (!hasMoved(proj, state)) return false;
+  const { task, pause } = state;
+  const explaining = Boolean(task && 'explainBaseline' in task);
+  const left = { ...proj, dir: state.tree || proj.home };
+  if (fs.existsSync(left.dir)) {
+    if (explaining) endExplain(left, cfg, task);
+    settlePause(left, cfg, state);
+    if (!pause) noteAttempt(left, cfg, task);
+    state.trees[state.tree] = {
+      at: now, sessions: state.sessions, pause: pause && { since: pause.since, baseline: pause.baseline },
+      task: task && { startedAt: task.startedAt, baseline: task.baseline, attemptBaseline: task.attemptBaseline },
+    };
+  }
+  state.tree = treeName(proj);
+  const saved = state.trees[state.tree] || {};
+  delete state.trees[state.tree];
+  const kept = Object.entries(state.trees).filter(([dir]) => !dir || fs.existsSync(dir)).sort((a, b) => b[1].at - a[1].at);
+  state.trees = Object.fromEntries(kept.slice(0, TREES_KEPT));
+
+  const fresh = compact(snapshot(proj, cfg));
+  state.sessions = saved.sessions || {};
+  if (task) {
+    const known = saved.task && saved.task.startedAt === task.startedAt ? saved.task : { baseline: fresh };
+    task.baseline = known.baseline;
+    if (known.attemptBaseline) task.attemptBaseline = known.attemptBaseline;
+    else delete task.attemptBaseline;
+    if (explaining) startExplain(proj, cfg, task);
+  }
+  if (pause) pause.baseline = saved.pause && saved.pause.since === pause.since ? saved.pause.baseline : fresh;
+  if (!hasSessionBaseline(state, sessionId)) state.sessions[sessionId || 'default'] = { at: now, baseline: fresh };
+  return true;
 }
 
 // Ends an expired pause. Returns true when the state changed.
@@ -1490,7 +1555,7 @@ module.exports = {
   MODES, MODE_SCOPE, EVENT_V, logText, modeOf, inferMode, parseTaskArgs, inScope, unmatchedScope, scopePrefixes, assistAllowed,
   forgetEvents, journalStats, topicProfile,
   lockState, logEvent, logError, pruneEvents, isEnabled, isPaused, isActive, startPause, settlePause, endPause, expirePause, touchTask,
-  startExplain, endExplain, expireCheckpoint,
+  startExplain, endExplain, hasMoved, followTree, expireCheckpoint,
   fmtTime, localDate,
   headCommit, snapshot, compact, isCurrent, changedLines, attemptLines, effectiveBase, reviewDiff, renderReview, fitList, shorten, clip, hasSessionBaseline,
   sessionBaseline, statusLine, readEvents, pausesToday, stats, dueRepeats, appendLearning, respond, blockPrompt,

@@ -17,9 +17,10 @@ try {
   } catch (err) {
     lib.logError('prune', err);
   }
-  let changed = lib.expirePause(proj, state, cfg);
-  changed = lib.expireCheckpoint(proj, state) || changed;
   const enabled = lib.isEnabled(cfg, proj, state);
+  let changed = enabled && lib.followTree(proj, cfg, state, input.session_id);
+  changed = lib.expirePause(proj, state, cfg) || changed;
+  changed = lib.expireCheckpoint(proj, state) || changed;
   if (enabled && proj.git && !lib.hasSessionBaseline(state, input.session_id)) {
     lib.sessionBaseline(proj, cfg, state, input.session_id);
     changed = true;

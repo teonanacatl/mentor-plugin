@@ -243,17 +243,20 @@ function main() {
   const cfg = lib.config();
   const proj = lib.project(input);
   let state = lib.loadState(proj);
-  if (state.pause && Date.now() >= state.pause.until) {
+  if (!lib.isEnabled(cfg, proj, state)) process.exit(0);
+  if (lib.hasMoved(proj, state) || (state.pause && Date.now() >= state.pause.until)) {
     lib.lockState(proj);
     state = lib.loadState(proj);
-    if (lib.expirePause(proj, state, cfg)) lib.saveState(proj, state);
+    const moved = lib.followTree(proj, cfg, state, input.session_id);
+    if (lib.expirePause(proj, state, cfg) || moved) lib.saveState(proj, state);
   }
-  if (!lib.isEnabled(cfg, proj, state)) process.exit(0);
 
   const tool = String(input.tool_name || '');
   const toolInput = input.tool_input || {};
   const cwd = input.cwd || proj.dir;
-  const rel = (p) => path.relative(real(proj.dir), real(path.resolve(cwd, p)));
+  // The session's working tree first: a worktree may lie inside the main one.
+  const treeWith = (p) => [proj.dir, proj.home].find((dir) => inside(dir, path.resolve(cwd, p)));
+  const rel = (p) => path.relative(real(treeWith(p) || proj.dir), real(path.resolve(cwd, p)));
   const isMcp = tool.startsWith('mcp__');
   const editFile = EDIT_TOOLS.has(tool) ? toolInput.file_path || toolInput.notebook_path || '' : '';
   const mcpTargets = isMcp ? mcpWriteTargets(tool, toolInput) : [];
@@ -280,8 +283,7 @@ function main() {
   }
 
   // Claude may write a project file in explain mode, or outside the task's scope (the routine rest).
-  const inProject = (p) => Boolean(inside(proj.dir, path.resolve(cwd, p)));
-  const assisted = (p) => inProject(p) && lib.assistAllowed(cfg, state, rel(p));
+  const assisted = (p) => Boolean(treeWith(p)) && lib.assistAllowed(cfg, state, rel(p));
 
   if (EDIT_TOOLS.has(tool)) {
     if (editFile && isAllowedPath(editFile, cwd)) process.exit(0);

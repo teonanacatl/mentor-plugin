@@ -60,10 +60,10 @@ function setup({ git = true, root: shared } = {}) {
     LC_ALL: '',
     LC_MESSAGES: '',
   };
-  const s = { root, repo, data, config, env, session: 'sess-1' };
+  const s = { root, repo, data, config, env, session: 'sess-1', cwd: repo }; // cwd moves, the project dir does not
   s.run = (script, input) => {
     const r = spawnSync('node', [path.join(SCRIPTS, script)], {
-      input: JSON.stringify({ cwd: repo, session_id: s.session, ...input }), env, encoding: 'utf8',
+      input: JSON.stringify({ cwd: s.cwd, session_id: s.session, ...input }), env, encoding: 'utf8',
     });
     let json = null;
     try { json = r.stdout ? JSON.parse(r.stdout) : null; } catch { /* plain output */ }

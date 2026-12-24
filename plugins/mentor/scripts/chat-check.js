@@ -98,7 +98,13 @@ function main() {
   if (input.stop_hook_active) process.exit(0);
   const cfg = lib.config();
   const proj = lib.project(input);
-  const state = lib.loadState(proj);
+  let state = lib.loadState(proj);
+  if (lib.hasMoved(proj, state) && lib.isEnabled(cfg, proj, state)) {
+    // The turn that entered a worktree ends here: from now on what appears in it is the user's.
+    lib.lockState(proj);
+    state = lib.loadState(proj);
+    if (lib.followTree(proj, cfg, state, input.session_id)) lib.saveState(proj, state);
+  }
   if (!lib.isActive(cfg, proj, state)) process.exit(0);
   if (lib.modeOf(cfg, state) === 'explain') process.exit(0); // there code in the answer is the point
 

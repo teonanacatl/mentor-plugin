@@ -361,7 +361,7 @@ function handleCommand(ctx, name, args) {
       state.enabled = name === 'enable';
       lib.logEvent(proj, name);
       save();
-      const marker = fs.existsSync(path.join(proj.dir, lib.MARKER));
+      const marker = fs.existsSync(path.join(proj.home, lib.MARKER));
       const msg = name === 'enable' ? 'enabled' : marker ? 'disabledMarker' : 'disabled';
       return context(lib.statusLine(cfg, proj, state), lib.t(cfg, msg));
     }
@@ -427,7 +427,9 @@ function main() {
   const state = lib.loadState(proj);
   const now = Date.now();
   const ctx = { cfg, proj, state, input, now };
-  let changed = lib.expirePause(proj, state, cfg);
+  let changed = lib.isEnabled(cfg, proj, state) && lib.followTree(proj, cfg, state, input.session_id, now);
+  if (changed) lib.saveState(proj, state);
+  changed = lib.expirePause(proj, state, cfg) || changed;
   const expiredCheckpoint = state.checkpoint && state.checkpoint.topic;
   if (lib.expireCheckpoint(proj, state, now)) {
     changed = true;
