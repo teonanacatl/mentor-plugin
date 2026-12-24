@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { setup, commit, lines, ctx, looksLikeWrite } = require('./helpers');
 
 test('task snapshot: earlier changes and a one-line touch are not an attempt', () => {
@@ -126,4 +127,44 @@ test('build/ and out/ are skipped only at the repo root', () => {
   fs.mkdirSync(path.join(s.repo, 'scripts', 'build'), { recursive: true });
   fs.writeFileSync(path.join(s.repo, 'scripts', 'build', 'release.js'), lines(3, 'real code'));
   assert.strictEqual(s.prompt('napisz to').code, 0);
+});
+
+test('rewriting uncommitted lines counts line by line, reindenting them does not', () => {
+  const s = setup();
+  s.append('draft.js', lines(30, 'draft'));
+  s.prompt('/mentor:task przepisanie');
+  s.prompt('/mentor:off normalny tryb na chwilę');
+  fs.writeFileSync(path.join(s.repo, 'draft.js'), lines(30, 'rewritten'));
+  s.prompt('/mentor:on');
+  assert.strictEqual(s.state().task.pausedWork, 60, '30 lines out, 30 lines in, as git counts them');
+
+  const r = setup();
+  r.append('draft.js', lines(30, 'draft'));
+  r.append('app.js', 'if (x) {\nrun();\nstop();\nwait();\n}\n');
+  r.prompt('/mentor:task białe znaki');
+  fs.writeFileSync(path.join(r.repo, 'draft.js'), lines(30, 'draft').replace(/^(?=.)/gm, '    '));
+  fs.writeFileSync(path.join(r.repo, 'app.js'), 'console.log(1);\nif (x) {\n  run();\n  stop();\n  wait();\n}\n');
+  execFileSync('git', ['add', 'draft.js'], { cwd: r.repo });
+  assert.strictEqual(r.prompt('napisz to').code, 2);
+  assert.strictEqual(r.events().pop().lines, 0, 'neither whitespace nor staging a file changes code');
+});
+
+test('added lines that start with ++ or -- are code, not diff headers', () => {
+  const s = setup();
+  s.append('query.sql', 'select 1;\n-- old comment\n-- second comment\n-- third comment\n');
+  commit(s.repo, 'sql');
+  s.prompt('/mentor:task liczniki');
+  s.append('app.js', '++i;\n++j;\n++k;\n');
+  assert.strictEqual(s.prompt('napisz resztę').code, 0, 'three lines were added');
+  fs.writeFileSync(path.join(s.repo, 'query.sql'), 'select 1;\n');
+  assert.match(ctx(s.prompt('/mentor:done')), /query\.sql \| \+0 -3/);
+});
+
+test('a very dirty tree keeps the state file small', () => {
+  const s = setup();
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(s.repo, `dump-${i}.txt`), lines(1500, `file ${i}`));
+  s.prompt('/mentor:task porządki');
+  assert.ok(fs.statSync(s.stateFile()).size < 250000, `${fs.statSync(s.stateFile()).size} bytes`);
+  s.append('dump-39.txt', lines(3, 'more'));
+  assert.strictEqual(s.prompt('napisz resztę').code, 0, 'files past the limit are still compared by their line count');
 });
