@@ -122,10 +122,28 @@ const DEFAULT_GATE = [
   `${B}do\\s+it\\s+for\\s+me${E}`,
 ].join('|');
 
-// What the user pasted is not what they ask for: fenced and indented code, quotes, comment lines
-// and inline code are removed before the gate looks at the prompt.
+// Messages that arrive as prompts although nobody typed them: subagent reports, notes from other
+// sessions and from the app. One line may introduce them ("… sent a message:").
+const AUTOMATIC = /^(?:[^\n<]{1,80}:\s*\n)?\s*<(task-notification|cross-session-message|side-sessions-event|ci-monitor-event|teammate-message)\b/i;
+// Context that an editor or the app puts in front of the typed text.
+const ADDED_CONTEXT = /^\s*<(ide_\w+|system-reminder)\b[^>]*>[\s\S]*?<\/\1>\s*/i;
+const PASTED_BLOCK = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/gi;
+const PASTED_TAG = /[ \t]*<\/?pasted_content\b[^>]*>[ \t]*\n?/gi;
+
+// The prompt as the user wrote it, and whether the user wrote it at all.
+function readPrompt(raw) {
+  let text = String(raw || '');
+  while (ADDED_CONTEXT.test(text)) text = text.replace(ADDED_CONTEXT, '');
+  return { text: text.trim(), automatic: AUTOMATIC.test(text) };
+}
+const withoutPasteTags = (text) => text.replace(PASTED_TAG, '').trim();
+
+// What the user pasted is not what they ask for: pasted blocks, fenced and indented code, quotes,
+// comment lines and inline code are removed before the gate looks at the prompt. A paste with
+// nothing typed around it is the request itself.
 function stripPasted(prompt) {
-  return prompt
+  const typed = prompt.replace(PASTED_BLOCK, ' ');
+  return (typed.trim() ? typed : withoutPasteTags(prompt))
     .replace(/^\s*(```|~~~)[\s\S]*?^\s*\1[^\n]*$/gm, ' ')
     .replace(/^\s*(```|~~~)[\s\S]*$/m, ' ') // an unclosed fence runs to the end
     .replace(/`[^`\n]*`/g, ' ')
@@ -1468,7 +1486,7 @@ function blockPrompt(message) {
 module.exports = {
   DATA_DIR, EVENTS_FILE, LEARNING_FILE, MARKER, CONTEXT_LIMIT, MAX_HINT, IDLE_MS, LEVELS, LEVEL_SCOPE, DEFAULT_GATE,
   PAUSES_BEFORE_LONG_REASON, LONG_REASON,
-  config, gate, asksForCode, isQuestion, stripPasted, t, levelName, readInput, git, gitTry, project, loadState, saveState,
+  config, gate, asksForCode, isQuestion, stripPasted, readPrompt, withoutPasteTags, t, levelName, readInput, git, gitTry, project, loadState, saveState,
   MODES, MODE_SCOPE, EVENT_V, logText, modeOf, inferMode, parseTaskArgs, inScope, unmatchedScope, scopePrefixes, assistAllowed,
   forgetEvents, journalStats, topicProfile,
   lockState, logEvent, logError, pruneEvents, isEnabled, isPaused, isActive, startPause, settlePause, endPause, expirePause, touchTask,

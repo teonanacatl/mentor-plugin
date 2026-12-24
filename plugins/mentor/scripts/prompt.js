@@ -420,7 +420,7 @@ function attempt(ctx) {
 
 function main() {
   const input = lib.readInput();
-  const prompt = String(input.prompt || '').trim();
+  const { text: prompt, automatic } = lib.readPrompt(input.prompt);
   const cfg = lib.config();
   const proj = lib.project(input);
   lib.lockState(proj);
@@ -432,7 +432,7 @@ function main() {
   if (lib.expireCheckpoint(proj, state, now)) {
     changed = true;
     ctx.notice = lib.t(cfg, 'checkpointExpired', { topic: expiredCheckpoint, hours: 2 });
-  } else if (state.checkpoint && prompt.length >= 120 && !prompt.startsWith('/')) {
+  } else if (state.checkpoint && !automatic && prompt.length >= 120 && !prompt.startsWith('/')) {
     // The last long prompt before `done` is most likely the pasted answers: solving ended there.
     // (A long clarifying question earlier is overwritten by it.)
     state.checkpoint.answeredAt = now;
@@ -440,7 +440,7 @@ function main() {
   }
 
   const cmd = prompt.match(COMMAND);
-  if (cmd) return handleCommand(ctx, cmd[1].toLowerCase(), cmd[2].trim());
+  if (cmd) return handleCommand(ctx, cmd[1].toLowerCase(), lib.withoutPasteTags(cmd[2]));
 
   if (!lib.isEnabled(cfg, proj, state)) {
     if (changed) lib.saveState(proj, state);
@@ -450,7 +450,7 @@ function main() {
   const paused = lib.isPaused(state);
   const task = state.task;
   if (task) {
-    lib.touchTask(task, paused, now);
+    if (!automatic) lib.touchTask(task, paused, now);
     if (!lib.isCurrent(task.baseline)) task.baseline = lib.compact(lib.snapshot(proj, cfg)); // task from an older version
     changed = true;
   }
@@ -459,8 +459,8 @@ function main() {
     changed = true;
   }
   // A pass from /mentor:wrong is for the one prompt that follows it.
-  const pass = state.passOnce;
-  if (pass) {
+  const pass = state.passOnce || automatic;
+  if (state.passOnce && !automatic) {
     state.passOnce = false;
     changed = true;
   }
