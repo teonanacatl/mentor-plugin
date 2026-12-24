@@ -17,9 +17,11 @@ try {
   } catch (err) {
     lib.logError('prune', err);
   }
-  let changed = lib.expirePause(proj, state, cfg);
-  changed = lib.expireCheckpoint(proj, state) || changed;
   const enabled = lib.isEnabled(cfg, proj, state);
+  let changed = enabled && lib.renewBaselines(proj, cfg, state);
+  changed = (enabled && lib.followTree(proj, cfg, state, input.session_id)) || changed;
+  changed = lib.expirePause(proj, state, cfg) || changed;
+  changed = lib.expireCheckpoint(proj, state) || changed;
   if (enabled && proj.git && !lib.hasSessionBaseline(state, input.session_id)) {
     lib.sessionBaseline(proj, cfg, state, input.session_id);
     changed = true;
@@ -32,7 +34,7 @@ try {
       '[mentor] Core commands: /mentor:task <title> [#topic] [--mine <glob>…] (the user writes the --mine part, you may ' +
         'write the rest), /mentor:hint [1-4|reset], /mentor:done [what I learned], /mentor:off <reason>. ' +
         'Occasionally: /mentor:try <hypothesis>, /mentor:mode <practice|guided|debug|read|explain|normal>, /mentor:on, ' +
-        '/mentor:wrong, /mentor:checkpoint <topic>, /mentor:review-week, /mentor:whats-new, /mentor:status, /mentor:forget' +
+        '/mentor:wrong, /mentor:checkpoint <topic>, /mentor:review-week, /mentor:progress [topic], /mentor:whats-new, /mentor:status, /mentor:forget' +
         (cfg.activation === 'marker' ? ', /mentor:enable, /mentor:disable.' : '.'),
       `[mentor] Hint ladder: 1 direction, 2 concept, 3 API, 4 sketch. Each /mentor:hint raises the level by one.`);
     if (cfg.focusTopics) lines.push(`[mentor] Focus topics set by the user: ${cfg.focusTopics}.`);
@@ -54,7 +56,7 @@ try {
   }
   lines.push(`[mentor] Learning journal: ${lib.LEARNING_FILE}` + (fs.existsSync(lib.LEARNING_FILE) ? '.' : ' (not created yet).'));
 
-  lib.respond({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } });
+  lib.respond({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lib.clip(lines.join('\n')) } });
 } catch (err) {
   lib.logError('session-start', err);
   process.exit(0);

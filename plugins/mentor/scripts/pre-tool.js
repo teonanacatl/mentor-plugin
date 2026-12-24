@@ -24,6 +24,11 @@ function real(p) {
   }
 }
 
+// Git Bash spells C:\Users as /c/Users, Cygwin as /cygdrive/c/Users.
+const POSIX_DRIVE = /(^|[\s'"=:(,])(?:\/cygdrive)?\/([a-z])(?=\/)/gi;
+const windowsDrives = (s) => (process.platform === 'win32' ? s.replace(POSIX_DRIVE, '$1$2:') : s);
+const resolvePath = (cwd, p) => path.resolve(cwd, windowsDrives(String(p)).replace(/^~(?=$|[\\/])/, os.homedir()));
+
 const norm = (p) => {
   const r = real(path.resolve(p));
   return process.platform === 'win32' ? r.toLowerCase() : r;
@@ -39,7 +44,7 @@ function inside(root, target) {
 // Mentor's state, Claude Code's settings files and installed plugins: off limits for Claude
 // even during a pause, because changing them would switch mentor mode off from the inside.
 function isProtectedPath(file, cwd) {
-  const target = path.resolve(cwd, file);
+  const target = resolvePath(cwd, file);
   if (norm(target) === norm(lib.LEARNING_FILE)) return false;
   if (inside(path.resolve(lib.DATA_DIR), target)) return true;
   const inConfig = inside(configDir(), target);
@@ -48,14 +53,26 @@ function isProtectedPath(file, cwd) {
   return (inConfig && inConfig.length === 1) || /^\.claude$/i.test(path.basename(path.dirname(target)));
 }
 
+// The memory directory, when the user keeps it somewhere else (autoMemoryDirectory in the settings).
+function memoryDir() {
+  try {
+    const dir = JSON.parse(fs.readFileSync(path.join(configDir(), 'settings.json'), 'utf8')).autoMemoryDirectory;
+    return /^(~[\\/]|[\\/]|[a-z]:)/i.test(dir || '') ? resolvePath(configDir(), dir) : null;
+  } catch {
+    return null; // no settings, or not readable: only the usual places
+  }
+}
+
 // Claude's own working files stay writable: plans and memory as Markdown, todos as JSON, and the
 // learning journal. Nothing that could be run as a script.
 function isAllowedPath(file, cwd) {
-  const target = path.resolve(cwd, file);
+  const target = resolvePath(cwd, file);
   if (norm(target) === norm(lib.LEARNING_FILE)) return true;
+  const ext = path.extname(target).toLowerCase();
+  const memory = ext === '.md' ? memoryDir() : null;
+  if (memory && inside(memory, target)) return true;
   const parts = inside(configDir(), target);
   if (!parts) return false;
-  const ext = path.extname(target).toLowerCase();
   if (parts[0] === 'plans' && parts.length > 1) return ext === '.md';
   if (parts[0] === 'todos' && parts.length > 1) return ext === '.json';
   return parts[0] === 'projects' && parts[2] === 'memory' && parts.length > 3 && ext === '.md';
@@ -64,7 +81,7 @@ function isAllowedPath(file, cwd) {
 // Files that give Claude lasting instructions: CLAUDE.md, agents, skills, commands, output styles,
 // hooks and rules, in the user's config or in the project. Written during a pause, they outlive it.
 function isLastingInstruction(file, cwd) {
-  const target = path.resolve(cwd, file);
+  const target = resolvePath(cwd, file);
   if (/^CLAUDE(\.local)?\.md$/i.test(path.basename(target))) return true;
   const inConfig = inside(configDir(), target);
   const dirs = /^(agents|skills|commands|output-styles|hooks|rules)$/i;
@@ -75,14 +92,21 @@ function isLastingInstruction(file, cwd) {
 }
 
 // Checked with quoted strings removed, so `jq 'select(.n > 0)'` or `node -e "a > 0"` is not a redirect.
-const REDIRECT = /(^|[^0-9&<>=\-])>(>|\|)?\s*[^\s&|>]/;
-const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
+const REDIRECT = /(^|[^0-9&<>=-])>(>|\|)?\s*[^\s&|>]/;
+// An escape outside quotes is matched too, so `it\'s` does not open a string. PowerShell escapes with
+// a backtick: there `"C:\src\"` ends at its second quote.
+const QUOTED = {
+  bash: /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g,
+  powershell: /`[\s\S]|"(?:`[\s\S]|[^"`])*"|'[^']*'/g,
+};
+const RUNS_INSIDE = { bash: /\$\(|`/, powershell: /\$\(/ };
+const replaceQuoted = (command, shell, fn) => command.replace(QUOTED[shell], (q) => (/^["']/.test(q) ? fn(q) : q));
 const FLAG_WRITE = /(^|\s)--(write|fix)\b/;
 
 const WRITE_PATTERNS = [
   /\b(sed|perl)\s+(-\w*i|--in-place)/,
-  /\b(tee|sponge)\b/,
-  /\bgit\s+(apply|am|restore|checkout|switch|reset\s+--hard|pull|merge|rebase|cherry-pick|revert)\b|\bgit\s+clean\s+-\w*f/,
+  /(^|[\s;&|(])(tee|sponge)(?=\s|$)/,
+  /\bgit\s+(apply|am|restore|checkout|switch|reset\s+--hard|pull|merge|rebase|cherry-pick|revert)(?![\w-])|\bgit\s+clean\s+-\w*f/,
   /\bgit\s+stash\b(?!\s+(list|show)\b)/,
   /\bpatch\s+-p/,
   /\b(mv|cp|rm|touch|truncate|ln)\s/,
@@ -100,12 +124,42 @@ const WRITE_PATTERNS = [
   /\bdotnet\s+format\b|\bprisma\s+generate\b|\bclang-format\b[^|;&]*\s-i\b/,
 ];
 
-function looksLikeWrite(command) {
-  const cleaned = String(command || '')
-    .replace(/\d?>\s*&\s*\d/g, ' ')
-    .replace(/\d?>\s*(\/dev\/null|\$null|nul)\b/gi, ' ');
-  const unquoted = cleaned.replace(QUOTED, '""');
-  return REDIRECT.test(unquoted) || FLAG_WRITE.test(unquoted) || WRITE_PATTERNS.some((re) => re.test(cleaned));
+// Programs that run code given to them as text (`node -e "…"`, `sh -c "…"`, a heredoc).
+const INTERPRETER = /(^|[\s(\\/])(node|deno|bun|tsx|ts-node|python[\d.]*|py|ruby|perl|php|(ba|z|da|k)?sh|pwsh|powershell|cmd|eval|iex|invoke-expression)(\.exe)?(?=[\s(]|$)/i;
+const HEREDOC = /(<<-?\s*(["']?)([\w-]+)\2[^\n]*)\n[\s\S]*?\n\s*\3(?![\w-])/g;
+
+// `2>&1` and `> /dev/null` write no file.
+const withoutHarmlessRedirects = (command) => String(command || '')
+  .replace(/\d?>\s*&\s*\d/g, ' ')
+  .replace(/\d?>\s*(\/dev\/null|\$null|nul)\b/gi, ' ');
+
+// The commands of a command line, cut at ; | & and new lines but not inside quotes. `hidden` has
+// the quoted text left out. A double-quoted "$(…)" runs what is inside, so it is cut as well.
+// `piped`: the output goes into the next command.
+function splitCommand(command, shell) {
+  const quotes = [];
+  const masked = replaceQuoted(command, shell, (q) => (q[0] === '"' && RUNS_INSIDE[shell].test(q) ? q : `\0${quotes.push(q) - 1}\0`));
+  const parts = masked.split(/(&&|\|\||[;|&\n])/); // the separators stand at the odd places
+  return parts.filter((_, i) => i % 2 === 0).map((part, i) => ({
+    text: part.replace(/\0(\d+)\0/g, (_, q) => quotes[q]),
+    hidden: part.replace(/\0\d+\0/g, '""'),
+    piped: parts[2 * i + 1] === '|',
+  }));
+}
+
+// `isCode`: the text is code or a command line handed to a tool that runs it.
+function looksLikeWrite(command, isCode = false, shell = 'bash') {
+  let cleaned = withoutHarmlessRedirects(command);
+  // A heredoc is data for `git commit -F -` or `cat`, but a program for an interpreter.
+  const script = isCode || (cleaned.includes('<<') && splitCommand(cleaned, shell).some((c) => INTERPRETER.test(c.hidden)));
+  if (!script) cleaned = cleaned.replace(HEREDOC, '$1');
+  const unquoted = replaceQuoted(cleaned, shell, () => '""');
+  if (REDIRECT.test(unquoted) || FLAG_WRITE.test(unquoted)) return true;
+  // Quoted text is data too (a commit message, a search pattern), unless an interpreter runs it.
+  const runs = (c) => Boolean(c) && INTERPRETER.test(c.hidden);
+  const run = script ? cleaned : splitCommand(cleaned, shell)
+    .map((c, i, all) => (runs(c) || (c.piped && runs(all[i + 1])) ? c.text : c.hidden)).join(';');
+  return WRITE_PATTERNS.some((re) => re.test(run));
 }
 
 // What switches mentor mode off: the user's Claude config dir, Claude Code's settings files,
@@ -114,7 +168,7 @@ function looksLikeWrite(command) {
 const USER_CONFIG = /(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)[\\/]\.claude\b/i;
 const PROTECTED_IN_SHELL = [
   USER_CONFIG, /\.claude[\\/]+settings(\.local)?\.json/i, /enabledPlugins/, /mentor-data/i,
-  /[\\/]\.claude[\\/]plugins\b/i, /plugins[\\/](data|cache|marketplaces)\b/i, /CLAUDE_(CONFIG_DIR|PLUGIN_DATA)/,
+  /[\\/]\.claude[\\/]plugins\b/i, /plugins[\\/](data|cache|marketplaces)(?![\w-])/i, /CLAUDE_(CONFIG_DIR|PLUGIN_DATA)/,
 ];
 // `cd .claude && sed -i … settings.json`: the dir and the file named apart.
 const SETTINGS_APART = (cmd) => /\.claude\b/i.test(cmd) && /(^|[\s'"\\/])settings(\.local)?\.json/i.test(cmd);
@@ -134,35 +188,35 @@ const SAFE_READERS = new Set([
 ]);
 const GIT_READS = /^(status|log|diff|show|ls-files|rev-parse|blame|grep|config\s+(--get|-l|--list))\b/;
 
-function isSafeRead(command) {
-  const unquoted = String(command || '').replace(QUOTED, '""');
-  if (REDIRECT.test(unquoted)) return false;
-  for (const raw of String(command).split(/\|\||&&|[|;&\n]/)) {
-    const seg = raw.trim().replace(/^(\w+=\S*\s+)+/, '');
+function isSafeRead(command, shell = 'bash') {
+  const cleaned = withoutHarmlessRedirects(command);
+  if (REDIRECT.test(replaceQuoted(cleaned, shell, () => '""'))) return false;
+  for (const { text } of splitCommand(cleaned, shell)) {
+    const seg = text.trim().replace(/^(\w+=\S*\s+)+/, '');
     if (!seg) continue;
     const [first, ...rest] = seg.split(/\s+/);
     const name = path.basename(first.replace(/^["']|["']$/g, '')).toLowerCase().replace(/\.exe$/, '');
     if (!SAFE_READERS.has(name)) return false;
     const args = rest.join(' ');
     if (name === 'find' && /-(delete|exec|execdir|ok|fprint)/.test(args)) return false;
-    if (name === 'git' && !GIT_READS.test(args)) return false;
+    if (name === 'git' && !GIT_READS.test(args.replace(/^-C\s+\S+\s+/, ''))) return false;
   }
   return true;
 }
 
 // A shell command that could change mentor's own state, the settings or the installed plugins.
-function isTamper(command) {
+function isTamper(command, shell = 'bash') {
   const cmd = String(command || '');
   if (PLUGIN_CLI.test(cmd)) return true;
   if (MARKER.test(cmd) && REMOVES.test(cmd)) return true;
-  const slashes = (s) => (process.platform === 'win32' ? s.toLowerCase() : s).replace(/\\/g, '/');
+  const slashes = (s) => windowsDrives(process.platform === 'win32' ? s.toLowerCase() : s).replace(/\\/g, '/');
   const touches = PROTECTED_IN_SHELL.some((re) => re.test(cmd)) || SETTINGS_APART(cmd) ||
     slashes(cmd).includes(slashes(lib.DATA_DIR)) || slashes(cmd).includes(slashes(configDir()));
-  return touches && !isSafeRead(cmd);
+  return touches && !isSafeRead(cmd, shell);
 }
 
 // A shell command that writes lasting instructions for Claude (for the pause log).
-const writesLasting = (cmd) => LASTING_IN_SHELL.test(cmd) && (looksLikeWrite(cmd) || /\b(mkdir|git\s+add)\b/.test(cmd));
+const writesLasting = (cmd, shell) => LASTING_IN_SHELL.test(cmd) && (looksLikeWrite(cmd, false, shell) || /\b(mkdir|git\s+add)\b/.test(cmd));
 
 // MCP tool names are split into words, so `fileWrite`, `apply_diff` and `start-process` are read.
 const MCP_WRITE = new Set(['write', 'edit', 'create', 'move', 'delete', 'remove', 'rename', 'patch', 'replace', 'insert',
@@ -243,26 +297,33 @@ function main() {
   const cfg = lib.config();
   const proj = lib.project(input);
   let state = lib.loadState(proj);
-  if (state.pause && Date.now() >= state.pause.until) {
+  if (!lib.isEnabled(cfg, proj, state)) process.exit(0);
+  if (lib.hasMoved(proj, state) || (state.pause && Date.now() >= state.pause.until)) {
     lib.lockState(proj);
     state = lib.loadState(proj);
-    if (lib.expirePause(proj, state, cfg)) lib.saveState(proj, state);
+    const moved = lib.followTree(proj, cfg, state, input.session_id);
+    if (lib.expirePause(proj, state, cfg) || moved) lib.saveState(proj, state);
   }
-  if (!lib.isEnabled(cfg, proj, state)) process.exit(0);
 
   const tool = String(input.tool_name || '');
   const toolInput = input.tool_input || {};
   const cwd = input.cwd || proj.dir;
-  const rel = (p) => path.relative(real(proj.dir), real(path.resolve(cwd, p)));
+  // The session's working tree first: a worktree may lie inside the main one.
+  const treeWith = (p) => [proj.dir, proj.home].find((dir) => inside(dir, resolvePath(cwd, p)));
+  const rel = (p) => path.relative(real(treeWith(p) || proj.dir), real(resolvePath(cwd, p)));
   const isMcp = tool.startsWith('mcp__');
   const editFile = EDIT_TOOLS.has(tool) ? toolInput.file_path || toolInput.notebook_path || '' : '';
   const mcpTargets = isMcp ? mcpWriteTargets(tool, toolInput) : [];
   const commands = SHELL_TOOLS.has(tool) ? [String(toolInput.command || '')] : isMcp ? mcpCommands(tool, toolInput) : [];
 
+  // An MCP tool does not say which shell it starts: a command is read both ways.
+  const shells = tool === 'PowerShell' ? ['powershell'] : isMcp ? ['bash', 'powershell'] : ['bash'];
+  const inAnyShell = (test) => (c) => shells.some((shell) => test(c, shell));
+
   // Tampering is refused even during a pause.
   const tampered = (editFile && isProtectedPath(editFile, cwd)) ||
     mcpTargets.some((p) => isProtectedPath(p, cwd)) ||
-    commands.some(isTamper);
+    commands.some(inAnyShell(isTamper));
   if (tampered) {
     const target = editFile || mcpTargets[0];
     lib.logEvent(proj, 'tamper_block', { tool, ...(target ? { target } : lib.logText(cfg, commands.join(' '), 'command', 120)) });
@@ -273,15 +334,14 @@ function main() {
     // Allowed, but the weekly review sees lasting instructions written while mentor mode was off.
     const lasting = [editFile, ...mcpTargets].filter((f) => f && isLastingInstruction(f, cwd));
     for (const f of lasting) lib.logEvent(proj, 'persist_write', { tool, file: f });
-    for (const c of commands.filter(writesLasting)) {
+    for (const c of commands.filter(inAnyShell(writesLasting))) {
       lib.logEvent(proj, 'persist_write', { tool, file: '(shell command)', ...lib.logText(cfg, c, 'command', 120) });
     }
     process.exit(0);
   }
 
   // Claude may write a project file in explain mode, or outside the task's scope (the routine rest).
-  const inProject = (p) => Boolean(inside(proj.dir, path.resolve(cwd, p)));
-  const assisted = (p) => inProject(p) && lib.assistAllowed(cfg, state, rel(p));
+  const assisted = (p) => Boolean(treeWith(p)) && lib.assistAllowed(cfg, state, rel(p));
 
   if (EDIT_TOOLS.has(tool)) {
     if (editFile && isAllowedPath(editFile, cwd)) process.exit(0);
@@ -303,7 +363,7 @@ function main() {
   // In explain mode Claude writes on purpose; with a scope only commands naming the scope are guarded.
   const mode = lib.modeOf(cfg, state);
   const prefixes = state.task && state.task.scope ? lib.scopePrefixes(state.task.scope) : null;
-  const guarded = (c) => mode !== 'explain' && looksLikeWrite(c) &&
+  const guarded = (c) => mode !== 'explain' && inAnyShell((cmd, shell) => looksLikeWrite(cmd, isMcp, shell))(c) &&
     (!prefixes || prefixes.length < state.task.scope.length || prefixes.some((p) => c.replace(/\\/g, '/').includes(p)));
   if (cfg.bashGuard !== 'off' && commands.some(guarded)) {
     if (cfg.bashGuard === 'deny') {

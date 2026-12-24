@@ -38,7 +38,10 @@ person, not the tool:**
   than struggling alone. Say what the measures suggest, and when there is too little data, say so;
 - one pattern worth noticing and one concrete suggestion for next week. If routine work keeps
   triggering pauses, say that mentor mode may not fit those tasks; that is a valid outcome. If
-  false blocks keep coming, suggest a `gate_regex` or `/mentor:mode read` for that kind of work.
+  false blocks keep coming, suggest a `gate_regex` or `/mentor:mode read` for that kind of work;
+- in a review of 28 days or more, the use of the tool itself: a gate rule with several stops of
+  which most were wrong is worth switching off or reporting, and a command never used in that time
+  is a candidate for removal. In a shorter review leave this out: too little data.
 
 ## 2. Quiz
 

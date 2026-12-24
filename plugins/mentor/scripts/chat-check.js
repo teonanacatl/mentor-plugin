@@ -4,8 +4,6 @@
 // to the weekly review. It never blocks.
 
 const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const lib = require('./lib');
 
 const TRANSCRIPT_TAIL = 1024 * 1024;
@@ -77,19 +75,9 @@ const codeLines = (text) => codeBlockLines(text).length;
 function newCodeLines(proj, lines) {
   const candidates = [...new Set(lines.map((l) => l.trim()).filter((l) => l.replace(/\s/g, '').length >= 4))];
   if (!candidates.length || !proj.git) return candidates.length;
-  const patterns = path.join(os.tmpdir(), `mentor-grep-${process.pid}.txt`);
-  let found = new Set();
-  try {
-    fs.writeFileSync(patterns, candidates.join('\n') + '\n');
-    const out = lib.gitTry(proj.dir, ['grep', '-h', '-o', '-I', '-F', '--untracked', '-f', patterns]);
-    found = new Set(out.split('\n').map((l) => l.trim()));
-  } finally {
-    try {
-      fs.unlinkSync(patterns);
-    } catch {
-      // already gone
-    }
-  }
+  // The patterns go in on stdin: code from the conversation is not written to disk.
+  const out = lib.gitTry(proj.dir, ['grep', '-h', '-o', '-I', '-F', '--untracked', '-f', '-'], candidates.join('\n') + '\n');
+  const found = new Set(out.split('\n').map((l) => l.trim()));
   return candidates.filter((l) => !found.has(l)).length;
 }
 
@@ -98,8 +86,15 @@ function main() {
   if (input.stop_hook_active) process.exit(0);
   const cfg = lib.config();
   const proj = lib.project(input);
-  const state = lib.loadState(proj);
+  let state = lib.loadState(proj);
+  if (lib.hasMoved(proj, state) && lib.isEnabled(cfg, proj, state)) {
+    // The turn that entered a worktree ends here: from now on what appears in it is the user's.
+    lib.lockState(proj);
+    state = lib.loadState(proj);
+    if (lib.followTree(proj, cfg, state, input.session_id)) lib.saveState(proj, state);
+  }
   if (!lib.isActive(cfg, proj, state)) process.exit(0);
+  if (lib.modeOf(cfg, state) === 'explain') process.exit(0); // there code in the answer is the point
 
   const last = input.last_assistant_message;
   const text = typeof last === 'string' ? last : last ? textOf(last.content || last) : fromTranscript(input.transcript_path);

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: explain-writes-and-checks
+tags: [explain]
+context:
+  scaffold_script: fixture.sh
