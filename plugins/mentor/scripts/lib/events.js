@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { DATA_DIR, EVENTS_FILE, ERROR_FILE, ensureDir, replaceFile, localDate } = require('./io');
+const { DATA_DIR, EVENTS_FILE, ERROR_FILE, PROGRESS_FILE, ensureDir, replaceFile, localDate } = require('./io');
 
 const PRUNE_STAMP = path.join(DATA_DIR, 'events.pruned');
 // From this pause of the day on, /mentor:off wants a longer reason.
@@ -34,6 +34,7 @@ function logEvent(proj, type, data = {}) {
 // /mentor:forget: drops every event, events older than `days`, or only the user's text in them.
 function forgetEvents(what, now = Date.now()) {
   if (what === 'all' || what === 'text') fs.rmSync(ERROR_FILE, { force: true }); // an error may quote the input
+  fs.rmSync(PROGRESS_FILE, { force: true }); // made from the log, written again by /mentor:progress
   if (!fs.existsSync(EVENTS_FILE)) return 0;
   const lines = fs.readFileSync(EVENTS_FILE, 'utf8').split('\n').filter((l) => l.trim());
   let kept;

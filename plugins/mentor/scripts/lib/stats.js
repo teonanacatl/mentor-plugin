@@ -6,69 +6,36 @@ const { MAX_HINT, LEVELS } = require('./status');
 const { CONTEXT_LIMIT, newest, newestThatFit, shorten } = require('./text');
 const { MODES } = require('./config');
 const { readEvents } = require('./events');
-const { readJournal, journalStats } = require('./journal');
+const { journalStats } = require('./journal');
+const { skillData, own, hintMark } = require('./skill');
 
 // A result older than keep_days has no title any more.
 const titleOf = (e) => shorten(e.title) || (e.topics || []).join(', ') || '(no title)';
 
-// Skill over time, from the whole log rather than the review window, and not judged by the assistant:
-// the help each topic needed task by task (the highest hint level, oldest first), transfer
-// exercises measured as real tasks, and checkpoints solved without AI.
+// Skill over time, from the whole log rather than the review window.
 function skillLines() {
-  const all = readEvents(0);
-  const done = all.filter((e) => e.type === 'task_done');
-  const lines = [];
-  // Checkpoints first: fixed difficulty, no AI, so the cleanest measure.
-  const cps = all.filter((e) => e.type === 'checkpoint_done');
-  // Topics in the order of their last use, so the ones left out of a long list are the oldest.
-  const group = (map, topic, e) => {
-    const list = map.get(topic) || [];
-    map.delete(topic);
-    map.set(topic, list.concat(e));
-  };
-  const byCp = new Map();
-  for (const c of cps) group(byCp, c.topic, c);
-  lines.push(`  - checkpoints without AI (the cleanest measure: same difficulty, no help): ${byCp.size
-    ? newest([...byCp].map(([t, xs]) =>
-      `${t}: ${newest(xs.map((c) => `${c.ts.slice(0, 10)} ${c.solved}/${c.total} in ${c.minutes} min`), 6, ' → ')}`), 8, '; ')
-    : 'none yet (/mentor:checkpoint <topic>)'}`);
-  // The help trend second: it also moves with how hard the tasks were, and the user picks hint levels.
-  // The user's share of the changed lines, when part of them was not theirs: outside the scope,
-  // or written by the assistant in explain mode. A task with explain stays in the trend with its share;
-  // only one where the assistant wrote everything leaves it.
-  const own = (e) => {
-    const total = e.totalLines !== undefined ? e.totalLines : (e.scopeLines || 0) + (e.otherLines || 0);
-    let mine = e.scopeLines !== undefined ? e.scopeLines : total;
-    if (e.explainWork > 0) mine = Math.min(mine, Math.max(0, total - e.explainWork));
-    return { mine, total };
-  };
+  const { checkpoints, tasks, checks, transfers } = skillData();
   const share = (e) => {
-    if (e.scopeLines === undefined && !(e.explainWork > 0)) return '';
-    const { mine, total } = own(e);
-    return ` (${mine}/${total} lines yours)`;
+    const { mine, total, shared } = own(e);
+    return shared ? ` (${mine}/${total} lines yours)` : '';
   };
-  const mark = (e) => `${e.hint || 0}${e.pausedWork > 0 ? '*' : ''}${share(e)}`;
-  const byTopic = new Map();
-  for (const d of done) {
-    if (d.explainWork > 0 && own(d).mine === 0) continue;
-    for (const t of d.topics || []) group(byTopic, t, d);
-  }
-  lines.push(`  - help needed per topic, task by task (highest hint level, oldest first; * = with code from a pause; ` +
-    'tasks written entirely in explain mode left out; easier tasks also lower it): ' +
-    (byTopic.size ? newest([...byTopic].map(([t, ds]) => `${t}: ${newest(ds.map(mark), 8, ' → ')}`), 12, '; ') : 'no tasks with topics yet (/mentor:task <title> #topic)'));
-  const transfers = done.filter((d) => d.transfer);
-  lines.push(`  - transfer exercises done as tasks: ${transfers.length ? newest(transfers.map((d) => `"${titleOf(d)}" hint ${mark(d)}`), 6, ', ') : 'none yet (/mentor:task <exercise> #transfer)'}`);
-  // Comprehension checks after code the assistant wrote (explain mode, outside the scope), from the journal.
-  const checks = {};
-  for (const m of readJournal().matchAll(/^\s*- check:\s*(ok|miss)\s+(.+?)\s*$/gim)) {
-    const t = m[2].toLowerCase();
-    checks[t] = checks[t] || { ok: 0, miss: 0 };
-    checks[t][m[1].toLowerCase()]++;
-  }
-  lines.push(`  - understanding of code the assistant wrote (check questions answered): ${Object.keys(checks).length
-    ? newest(Object.entries(checks).map(([t, c]) => `${t}: ${c.ok} ok, ${c.miss} missed`), 12, '; ')
-    : 'none recorded yet'}`);
-  return lines;
+  const mark = (e) => hintMark(e) + share(e);
+  return [
+    // Checkpoints first: fixed difficulty, no AI, so the cleanest measure.
+    `  - checkpoints without AI (the cleanest measure: same difficulty, no help): ${checkpoints.size
+      ? newest([...checkpoints].map(([t, xs]) =>
+        `${t}: ${newest(xs.map((c) => `${c.ts.slice(0, 10)} ${c.solved}/${c.total} in ${c.minutes} min`), 6, ' → ')}`), 8, '; ')
+      : 'none yet (/mentor:checkpoint <topic>)'}`,
+    // The help trend second: it also moves with how hard the tasks were, and the user picks hint levels.
+    '  - help needed per topic, task by task (highest hint level, oldest first; * = with code from a pause; ' +
+      'tasks written entirely in explain mode left out; easier tasks also lower it): ' + (tasks.size
+      ? newest([...tasks].map(([t, ds]) => `${t}: ${newest(ds.map(mark), 8, ' → ')}`), 12, '; ')
+      : 'no tasks with topics yet (/mentor:task <title> #topic)'),
+    `  - transfer exercises done as tasks: ${transfers.length
+      ? newest(transfers.map((d) => `"${titleOf(d)}" hint ${mark(d)}`), 6, ', ') : 'none yet (/mentor:task <exercise> #transfer)'}`,
+    `  - understanding of code the assistant wrote (check questions answered): ${checks.size
+      ? newest([...checks].map(([t, c]) => `${t}: ${c.ok} ok, ${c.miss} missed`), 12, '; ') : 'none recorded yet'}`,
+  ];
 }
 
 // Plain-text summary of the last `days` days for the weekly review, in at most `room` characters.
@@ -93,7 +60,7 @@ function stats(days, room = CONTEXT_LIMIT) {
   for (const e of done) if (counts(e)) byLevel[Math.min(MAX_HINT, e.hint || 0)]++;
   const count = (type) => events.filter((e) => e.type === type).length;
   const workMinutes = done.reduce((sum, d) => sum + (d.minutes || 0), 0);
-  const own = done.filter(counts);
+  const alone = done.filter(counts);
   const median = (xs) => {
     if (!xs.length) return null;
     const s = [...xs].sort((a, b) => a - b);
@@ -111,7 +78,7 @@ function stats(days, room = CONTEXT_LIMIT) {
     `- outcome measures:`,
     ...skillLines(),
     `  - median work time per closed task: ${median(done.map((d) => d.minutes || 0)) ?? 'n/a'} min; ` +
-      `mean highest hint level (own work only): ${own.length ? (own.reduce((s, d) => s + (d.hint || 0), 0) / own.length).toFixed(1) : 'n/a'}`,
+      `mean highest hint level (own work only): ${alone.length ? (alone.reduce((s, d) => s + (d.hint || 0), 0) / alone.length).toFixed(1) : 'n/a'}`,
     `  - false blocks (/mentor:wrong): ${count('false_block')} of ${blocks.length} gate stops (${pct(count('false_block'), blocks.length)}); ` +
       `stops followed by a pause within 5 min: ${overridden} (${pct(overridden, blocks.length)})`,
     `  - pauses per closed task: ${done.length ? (pauses.length / done.length).toFixed(1) : 'n/a'}`,

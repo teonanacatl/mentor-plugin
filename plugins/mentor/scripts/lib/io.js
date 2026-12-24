@@ -10,6 +10,7 @@ const DATA_DIR = process.env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.cla
 const STATE_DIR = path.join(DATA_DIR, 'state');
 const EVENTS_FILE = path.join(DATA_DIR, 'events.jsonl');
 const LEARNING_FILE = path.join(DATA_DIR, 'LEARNING.md');
+const PROGRESS_FILE = path.join(DATA_DIR, 'progress.md');
 const ERROR_FILE = path.join(DATA_DIR, 'errors.log');
 const MARKER = '.mentor';
 const MAX_ERROR_BYTES = 256 * 1024;
@@ -109,6 +110,6 @@ function blockPrompt(message) {
 }
 
 module.exports = {
-  DATA_DIR, STATE_DIR, EVENTS_FILE, LEARNING_FILE, ERROR_FILE, MARKER, readInput, ensureDir, sha1, sleep, replaceFile,
+  DATA_DIR, STATE_DIR, EVENTS_FILE, LEARNING_FILE, PROGRESS_FILE, ERROR_FILE, MARKER, readInput, ensureDir, sha1, sleep, replaceFile,
   logError, localDate, localDateTime, respond, blockPrompt,
 };

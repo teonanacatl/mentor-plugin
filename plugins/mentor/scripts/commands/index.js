@@ -21,5 +21,6 @@ module.exports = {
   status: reports.status,
   'review-week': reports.reviewWeek,
   'whats-new': reports.whatsNew,
+  progress: reports.progress,
   forget: reports.forget,
 };

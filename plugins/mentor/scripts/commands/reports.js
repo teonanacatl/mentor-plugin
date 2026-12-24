@@ -1,5 +1,5 @@
 'use strict';
-// What was recorded: /mentor:status, review-week, whats-new, forget.
+// What was recorded: /mentor:status, review-week, progress, whats-new, forget.
 
 const fs = require('fs');
 const lib = require('../lib');
@@ -12,6 +12,28 @@ function status({ cfg, proj, state, task, save }) {
     `Focus topics: ${cfg.focusTopics || 'none'}\n` +
     `Activation: ${cfg.activation} · mode: ${lib.modeOf(cfg, state)} · shell guard: ${cfg.bashGuard} · ` +
     `an attempt needs ${cfg.minLines} changed lines of code`);
+}
+
+const TOPICS_SHOWN = 8;
+
+function progress({ cfg, proj, state, now, task, save }, args) {
+  if (task) save();
+  const all = lib.progress();
+  const status = lib.statusLine(cfg, proj, state);
+  if (!all.length) return context(status, lib.t(cfg, 'progressNone'));
+  lib.replaceFile(lib.PROGRESS_FILE, lib.progressFile(all, now));
+  const wanted = args.trim().replace(/^#/, '').toLowerCase();
+  const topics = wanted ? all.filter((t) => t.topic === wanted) : all;
+  if (!topics.length) {
+    return context(status, lib.t(cfg, 'progressNoTopic', { topic: args.trim(), topics: all.map((t) => t.topic).join(', ') }));
+  }
+  const words = { checkpoints: lib.t(cfg, 'progressCheckpoints'), hints: lib.t(cfg, 'progressHints'), checks: lib.t(cfg, 'progressChecks') };
+  const lines = topics.slice(0, TOPICS_SHOWN).map((t) => '  ' + lib.progressLine(t, words));
+  if (topics.length > TOPICS_SHOWN) lines.push(lib.t(cfg, 'progressMore', { n: topics.length - TOPICS_SHOWN }));
+  const intro = `[mentor] Progress per topic, measured by the hooks over the whole history. The user already sees a summary; the full ` +
+    `tables are in ${lib.PROGRESS_FILE}. Do not grade the user and do not call a trend from fewer than three measurements.\n\n`;
+  return context(intro + lib.fitList(topics.map(lib.progressSection), lib.CONTEXT_LIMIT - intro.length - status.length - 100, 'more topics in the file', '\n\n') +
+    `\n${status}`, lib.t(cfg, 'progress', { lines: lines.join('\n'), file: lib.PROGRESS_FILE }));
 }
 
 function reviewWeek({ cfg, proj, state, now, task, save }, args) {
@@ -44,4 +66,4 @@ function forget({ cfg, proj, state, now }, args) {
   return context(lib.statusLine(cfg, proj, state), lib.t(cfg, 'forgetUsage'));
 }
 
-module.exports = { status, reviewWeek, whatsNew, forget };
+module.exports = { status, reviewWeek, progress, whatsNew, forget };
