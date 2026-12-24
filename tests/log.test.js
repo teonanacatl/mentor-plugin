@@ -132,3 +132,30 @@ test('the log keeps no user text by default; log_text keeps it; /mentor:forget c
   assert.ok(events.length <= 1, 'only what came after the forget');
   assert.match(s.prompt('/mentor:forget cokolwiek').json.systemMessage, /forget all/);
 });
+
+test('code in chat is expected in explain mode and not logged there', () => {
+  const s = setup();
+  s.prompt('/mentor:task parser --mode explain');
+  s.stop({ last_assistant_message: '```js\n' + lines(20) + '```' });
+  assert.ok(!s.events().some((e) => e.type === 'code_in_chat'));
+  s.prompt('/mentor:mode practice');
+  s.stop({ last_assistant_message: '```js\n' + lines(20) + '```' });
+  assert.strictEqual(s.events().filter((e) => e.type === 'code_in_chat').length, 1);
+});
+
+test('results stay in the log past keep_days without their text, so the trend covers the whole history', () => {
+  const s = setup();
+  const old = (type, more) => JSON.stringify({ v: 2, ts: '2020-01-01T10:00:00.000Z', type, project: 'x', pid: 'x', ...more });
+  fs.mkdirSync(s.data, { recursive: true });
+  fs.writeFileSync(path.join(s.data, 'events.jsonl'), [
+    old('task_done', { title: 'poufny projekt', learned: 'notatka', scope: ['src/**'], hint: 3, topics: ['rxjs'], minutes: 5, transfer: true }),
+    old('checkpoint_done', { topic: 'rxjs', solved: 1, total: 3, minutes: 20 }),
+    old('edit_block', { tool: 'Edit', file: 'app.js' }),
+  ].join('\n') + '\n');
+  s.start();
+  assert.deepStrictEqual(s.events().map((e) => e.type), ['task_done', 'checkpoint_done']);
+  assert.doesNotMatch(fs.readFileSync(path.join(s.data, 'events.jsonl'), 'utf8'), /poufny|notatka|src/);
+  const review = ctx(s.prompt('/mentor:review-week'));
+  assert.match(review, /rxjs: 2020-01-01 1\/3 in 20 min[\s\S]*help needed per topic.*rxjs: 3/);
+  assert.match(review, /transfer exercises done as tasks: "rxjs" hint 3/);
+});

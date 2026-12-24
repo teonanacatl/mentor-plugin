@@ -100,6 +100,7 @@ function main() {
   const proj = lib.project(input);
   const state = lib.loadState(proj);
   if (!lib.isActive(cfg, proj, state)) process.exit(0);
+  if (lib.modeOf(cfg, state) === 'explain') process.exit(0); // there code in the answer is the point
 
   const last = input.last_assistant_message;
   const text = typeof last === 'string' ? last : last ? textOf(last.content || last) : fromTranscript(input.transcript_path);

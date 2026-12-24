@@ -44,10 +44,58 @@ function newTask(ctx, title, implicit, opts = {}) {
   };
   lib.logEvent(proj, 'task_start', { title, mode, ...extra, ...(implicit ? { implicit: true } : {}) });
   return { title, mode, ...(inferred ? { modeInferred: true } : {}), ...extra,
+    ...(implicit ? { implicit: true, session: input.session_id } : {}),
     // A task in explain mode from the start: everything written in it is counted as explainWork.
     // During a pause it is the pause's work first; explain starts when the pause ends.
     ...(mode === 'explain' && !paused ? { explainBaseline: baseline } : {}),
     startedAt: now, lastActiveAt: now, activeMs: 0, hint: 0, baseline, attempted: false };
+}
+
+// Switches the open task to another kind of work; returns the lines written in explain mode if
+// that is what it leaves. During a pause explain waits for the end of the pause.
+function setTaskMode({ cfg, proj, state }, mode) {
+  const task = state.task;
+  task.mode = mode;
+  if (mode !== 'explain') return lib.endExplain(proj, cfg, task);
+  if (!lib.isPaused(state)) lib.startExplain(proj, cfg, task);
+  return 0;
+}
+
+const highestHint = (task) => Math.max(task.maxHint || 0, task.hint);
+const sameTitle = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// Whether /mentor:task <title> is about the task that is already open: the same title typed again
+// with a topic or a scope, or a name for the task a hint opened earlier in this session.
+const isOpenTask = ({ state, input }, title) => Boolean(state.task &&
+  (sameTitle(state.task.title, title) || (state.task.implicit && state.task.session === input.session_id)));
+
+// Adds what was typed to the open task. Hints, work time and the starting point stay.
+function updateTask(ctx, opts) {
+  const { cfg, proj, state } = ctx;
+  const task = state.task;
+  const inferred = task.implicit && !opts.mode && !state.mode ? lib.inferMode(opts.title) : null;
+  const mode = opts.mode || inferred || task.mode || cfg.defaultMode;
+  task.title = opts.title;
+  if (opts.scope.length) task.scope = opts.scope;
+  if (opts.topics.length) task.topics = opts.topics;
+  if (opts.transfer) task.transfer = true;
+  if (inferred) task.modeInferred = true;
+  else if (opts.mode) delete task.modeInferred;
+  delete task.implicit;
+  delete task.session;
+  if (mode !== task.mode) setTaskMode(ctx, mode);
+  lib.logEvent(proj, 'task_update', {
+    title: task.title, mode, ...(task.scope ? { scope: task.scope } : {}), ...(task.topics ? { topics: task.topics } : {}),
+  });
+}
+
+// A task replaced by another one without /mentor:done: it leaves a trace instead of vanishing.
+function abandonTask({ proj, state }) {
+  const task = state.task;
+  lib.logEvent(proj, 'task_abandoned', {
+    title: task.title, hint: highestHint(task), mode: task.mode, minutes: Math.round((task.activeMs || 0) / 60000),
+    ...(task.topics ? { topics: task.topics } : {}),
+  });
 }
 
 // A task opened by /mentor:hint or /mentor:try takes its title from what the user typed there,
@@ -79,12 +127,19 @@ function handleCommand(ctx, name, args) {
     case 'task': {
       const opts = lib.parseTaskArgs(cfg, args);
       if (!opts.title) lib.blockPrompt(lib.t(cfg, 'taskNeedsTitle'));
-      state.task = newTask(ctx, opts.title, false, opts);
+      const update = isOpenTask(ctx, opts.title);
+      const left = update ? null : task;
+      if (update) updateTask(ctx, opts);
+      else {
+        if (left) abandonTask(ctx);
+        state.task = newTask(ctx, opts.title, false, opts);
+      }
       save();
       const t = state.task;
       const unmatched = lib.unmatchedScope(proj, t.scope);
       const notes = [
-        lib.t(cfg, 'taskStarted', { task: t.title }),
+        lib.t(cfg, update ? 'taskUpdated' : 'taskStarted', { task: t.title, n: t.hint }),
+        left ? lib.t(cfg, 'taskAbandoned', { task: left.title, n: highestHint(left) }) : '',
         lib.t(cfg, t.modeInferred ? 'taskModeInferred' : 'taskMode', { mode: t.mode }),
         t.scope ? lib.t(cfg, 'taskScope', { scope: t.scope.join(', ') }) : '',
         unmatched.length ? lib.t(cfg, 'taskScopeNoMatch', { scope: unmatched.join(', ') }) : '',
@@ -92,13 +147,14 @@ function handleCommand(ctx, name, args) {
         // Without a topic and a scope the task feeds no trend: a ready line to copy.
         !t.topics && !t.scope ? lib.t(cfg, 'taskSuggest', { title: t.title }) : '',
       ].filter(Boolean);
-      return context(`[mentor] New task started: "${t.title}". Hint level 0/${lib.MAX_HINT}. Mode: ${t.mode}` +
+      return context(`[mentor] ${update ? 'Task updated' : 'New task started'}: "${t.title}". Hint level ${t.hint}/${lib.MAX_HINT}. Mode: ${t.mode}` +
         (t.modeInferred ? ' (read from the title; the user can change it with /mentor:mode)' : '') + '.' +
         (t.scope ? ` The user's scope: ${t.scope.join(', ')}.` : '') +
         (unmatched.length ? ` Warning: ${unmatched.join(', ')} matches no file in the repo; tell the user it may be a typo.` : '') +
         (!t.topics && !t.scope ? ' The task has no #topic and no --mine scope: suggest a complete line to copy, ' +
           `"/mentor:task ${t.title} #<topic> --mine <glob>", with a topic and the part of the repo that fits.` : '') +
         (t.topics ? ` Topics: ${t.topics.join(', ')}.` : '') + (t.transfer ? ' This is a transfer exercise.' : '') +
+        (left ? ` The previous task "${left.title}" was not closed with /mentor:done; it is recorded as abandoned.` : '') +
         `\n${lib.statusLine(cfg, proj, state)}`, notes.join(' · '));
     }
 
@@ -153,7 +209,7 @@ function handleCommand(ctx, name, args) {
       const wallMinutes = Math.round((now - task.startedAt) / 60000);
       const mode = task.mode || lib.modeOf(cfg, state);
       // The help the task needed is the highest level it reached, not where the ladder stands now.
-      const hint = Math.max(task.maxHint || 0, task.hint);
+      const hint = highestHint(task);
       if (paused) lib.settlePause(proj, cfg, state);
       lib.endExplain(proj, cfg, task);
       const review = lib.reviewDiff(proj, cfg, task.baseline, task.pausedFiles || [], task.scope, task.explainFiles || []);
@@ -250,15 +306,8 @@ function handleCommand(ctx, name, args) {
       // Explain belongs to one task, never the repo: otherwise every next task would start in it.
       if (wanted === 'explain' && !task) return context(lib.statusLine(cfg, proj, state), lib.t(cfg, 'explainNeedsTask'));
       if (paused && state.pause.indefinite) lib.endPause(proj, cfg, state, false, now);
-      let explained = 0;
-      if (wanted === 'explain') {
-        task.mode = 'explain';
-        if (!lib.isPaused(state)) lib.startExplain(proj, cfg, task);
-      } else {
-        if (task) explained = lib.endExplain(proj, cfg, task);
-        state.mode = wanted;
-        if (task) task.mode = wanted;
-      }
+      const explained = task ? setTaskMode(ctx, wanted) : 0;
+      if (wanted !== 'explain') state.mode = wanted;
       lib.logEvent(proj, 'mode', { mode: wanted, task: task ? task.title : null, ...(explained ? { explainWork: explained } : {}) });
       save();
       return context(lib.statusLine(cfg, proj, state), lib.t(cfg, 'modeSet', { mode: wanted }) +
@@ -267,7 +316,9 @@ function handleCommand(ctx, name, args) {
 
     case 'wrong': {
       // Takes back the last gate stop in this repo: logged as a false block, the next prompt passes.
-      const last = lib.readEvents(now - WRONG_WINDOW_MS).filter((e) => e.type === 'gate_block' && e.pid === proj.id).pop();
+      const recent = lib.readEvents(now - WRONG_WINDOW_MS).filter((e) => e.pid === proj.id);
+      const takenBack = new Set(recent.filter((e) => e.type === 'false_block').map((e) => e.blockedAt));
+      const last = recent.filter((e) => e.type === 'gate_block' && !takenBack.has(e.ts)).pop();
       if (!last) return context(lib.statusLine(cfg, proj, state), lib.t(cfg, 'wrongNothing'));
       state.passOnce = true;
       lib.logEvent(proj, 'false_block', { blockedAt: last.ts, ...lib.logText(cfg, args, 'why') });

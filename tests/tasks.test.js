@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { setup, commit, ctx } = require('./helpers');
+const { setup, commit, lines, ctx } = require('./helpers');
 
 test('task without a title and off without a reason are refused', () => {
   const s = setup();
@@ -134,4 +134,42 @@ test('done records the highest hint level, also after a reset or a lower one', (
   assert.match(done.json.systemMessage, /podpowiedzi 3\/4/);
   assert.match(fs.readFileSync(path.join(s.data, 'LEARNING.md'), 'utf8'), /hints: 3\/4 \(API\)/);
   assert.strictEqual(s.events().find((e) => e.type === 'task_done').hint, 3);
+});
+
+test('the same title updates the open task, a new title records the old one as abandoned', () => {
+  const s = setup();
+  s.prompt('/mentor:task Parser nagłówków');
+  s.prompt('/mentor:hint 2');
+  s.append('app.js', lines(4, 'mine'));
+  const updated = s.prompt('/mentor:task parser nagłówków #parsing --mine src/** --mode guided');
+  assert.match(updated.json.systemMessage, /Zadanie uzupełnione: parser nagłówków/);
+  assert.match(ctx(updated), /Task updated: "parser nagłówków"\. Hint level 2\/4/);
+  const task = s.state().task;
+  assert.deepStrictEqual([task.hint, task.topics, task.scope, task.mode], [2, ['parsing'], ['src/**'], 'guided']);
+  assert.strictEqual(s.events().filter((e) => e.type === 'task_start').length, 1, 'still one task');
+
+  const next = s.prompt('/mentor:task coś zupełnie innego');
+  assert.match(next.json.systemMessage, /Poprzednie zadanie „parser nagłówków” porzucone \(podpowiedzi 2\/4\)/);
+  const left = s.events().find((e) => e.type === 'task_abandoned');
+  assert.deepStrictEqual([left.title, left.hint, left.topics], ['parser nagłówków', 2, ['parsing']]);
+  assert.match(ctx(s.prompt('/mentor:review-week')), /tasks started: 2, closed: 0, abandoned: 1/);
+});
+
+test('naming the task a hint opened in this session keeps its hints and work', () => {
+  const s = setup();
+  s.start();
+  s.append('app.js', lines(4, 'mine'));
+  s.prompt('/mentor:hint utknąłem');
+  const named = s.prompt('/mentor:task parser #parsing');
+  assert.match(named.json.systemMessage, /Zadanie uzupełnione: parser/);
+  assert.strictEqual(s.state().task.hint, 1);
+  assert.strictEqual(s.prompt('napisz resztę').code, 0, 'work from before naming the task still counts');
+  assert.ok(!s.events().some((e) => e.type === 'task_abandoned'));
+
+  s.prompt('/mentor:done');
+  s.prompt('/mentor:hint utknąłem na czymś innym');
+  s.session = 'sess-2';
+  s.prompt('/mentor:task nowy dzień, nowe zadanie');
+  assert.strictEqual(s.state().task.hint, 0, 'a leftover from another session is not this task');
+  assert.ok(s.events().some((e) => e.type === 'task_abandoned'));
 });

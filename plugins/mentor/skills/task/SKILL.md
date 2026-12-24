@@ -4,19 +4,20 @@ argument-hint: <task title> [#topic …] [--mine <glob> …] [--mode <kind>]
 disable-model-invocation: true
 ---
 
-The user started a new task in mentor mode: **$ARGUMENTS**
+The user named a task in mentor mode: **$ARGUMENTS**
 
-The mentor hook has recorded the task, set the hint level to 0 and reported in the `[mentor]`
-lines the kind of work (given, the repo's, or read from the title), the user's scope and the
-topics.
+The mentor hook has recorded the task and reported in the `[mentor]` lines whether it is new
+(hint level 0) or an update of the open one (the same title typed again; hints and work time
+stay), the kind of work (given, the repo's, or read from the title), the user's scope and the
+topics. For an update, confirm the new topic or scope in one line and go on where you were.
 
 1. Restate the task in one or two sentences, so you both agree on what "done" means.
 2. **If the task has a scope** (`--mine`): say in one line which part is theirs and which part
    you can take (configuration, wiring, boilerplate, helper tests). Offer to do your part first,
    so they can focus on theirs. For each piece of code you write outside the scope, ask one
    question that checks they understand it.
-3. **If it has no topic or no scope**, give one complete line the user can copy to restart the
-   task with them, for example `/mentor:task <title> #rxjs --mine src/app/stream/**`: a topic
+3. **If it has no topic or no scope**, give one complete line the user can copy to add
+   them to the open task, for example `/mentor:task <title> #rxjs --mine src/app/stream/**`: a topic
    that fits, and the part of the repo the task is really about (look at the code first). One
    line, no lecture: without them the weekly review cannot show progress on this topic.
    If the `[mentor]` lines warn that a scope matches no file, say it is probably a typo.

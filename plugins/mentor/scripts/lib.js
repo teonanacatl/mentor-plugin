@@ -71,6 +71,9 @@ const MODE_SCOPE = {
 };
 // Events carry this version, so later readers can tell old shapes from new ones.
 const EVENT_V = 2;
+// What the skill trend is made of. These outlive keep_days, but only as topics, dates and numbers.
+const RESULT_TYPES = ['task_done', 'checkpoint_done'];
+const RESULT_TEXT = ['title', 'learned', 'scope'];
 // Fields of events that may hold the user's text (prompts, commands, hypotheses).
 const TEXT_FIELDS = ['prompt', 'text', 'arg', 'command', 'target', 'why'];
 
@@ -198,6 +201,8 @@ const MESSAGES = {
     resumed: '🧭 Mentor znów aktywny.',
     alreadyActive: '🧭 Mentor był aktywny.',
     taskStarted: '🧭 Zadanie: {task}. Podpowiedzi od zera.',
+    taskUpdated: '🧭 Zadanie uzupełnione: {task}. Podpowiedzi zostają: {n}/{max}.',
+    taskAbandoned: 'Poprzednie zadanie „{task}” porzucone (podpowiedzi {n}/{max}); do trendu wchodzą tylko zamknięte przez /mentor:done',
     hintLevel: '🧭 Podpowiedź {n}/{max} · {name}',
     hintMax: '🧭 Podpowiedź {max}/{max} · szkic (wyżej drabina nie sięga)',
     taskDone: '🧭 Zamknięte: {task} · podpowiedzi {n}/{max} · {min} min pracy',
@@ -257,6 +262,8 @@ const MESSAGES = {
     resumed: '🧭 Mentor is active again.',
     alreadyActive: '🧭 Mentor was already active.',
     taskStarted: '🧭 Task: {task}. Hints start from zero.',
+    taskUpdated: '🧭 Task updated: {task}. Hints stay at {n}/{max}.',
+    taskAbandoned: 'Previous task "{task}" abandoned (hints {n}/{max}); only tasks closed with /mentor:done enter the trend',
     hintLevel: '🧭 Hint {n}/{max} · {name}',
     hintMax: '🧭 Hint {max}/{max} · sketch (the ladder ends here)',
     taskDone: '🧭 Closed: {task} · hints {n}/{max} · {min} min of work',
@@ -662,7 +669,7 @@ function lockState(proj) {
   return release;
 }
 
-// Drops events older than keep_days, at most once a day.
+// Drops events older than keep_days, at most once a day. Results stay, without their text.
 function pruneEvents(cfg, now = Date.now()) {
   const today = localDate(now);
   try {
@@ -673,14 +680,17 @@ function pruneEvents(cfg, now = Date.now()) {
   ensureDir();
   if (fs.existsSync(EVENTS_FILE)) {
     const cutoff = now - cfg.keepDays * 86400000;
-    const kept = fs.readFileSync(EVENTS_FILE, 'utf8').split('\n').filter((line) => {
-      if (!line.trim()) return false;
+    const kept = fs.readFileSync(EVENTS_FILE, 'utf8').split('\n').map((line) => {
       try {
-        return Date.parse(JSON.parse(line).ts) >= cutoff;
+        const e = JSON.parse(line);
+        if (Date.parse(e.ts) >= cutoff) return line;
+        if (!RESULT_TYPES.includes(e.type)) return null;
+        for (const f of RESULT_TEXT) delete e[f];
+        return JSON.stringify(e);
       } catch {
-        return false;
+        return null; // a blank or damaged line
       }
-    });
+    }).filter(Boolean);
     const tmp = EVENTS_FILE + '.' + process.pid + '.tmp';
     fs.writeFileSync(tmp, kept.length ? kept.join('\n') + '\n' : '');
     fs.renameSync(tmp, EVENTS_FILE);
@@ -1167,6 +1177,9 @@ function pausesToday(now = Date.now()) {
   return readEvents(startOfToday(now)).filter((e) => e.type === 'pause').length;
 }
 
+// A result older than keep_days has no title any more.
+const titleOf = (e) => e.title || (e.topics || []).join(', ') || '(no title)';
+
 // Skill over time, from the whole log rather than the review window, and not judged by Claude:
 // the help each topic needed task by task (the highest hint level, oldest first), transfer
 // exercises measured as real tasks, and checkpoints solved without AI.
@@ -1207,7 +1220,7 @@ function skillLines() {
     'explain tasks left out; easier tasks also lower it): ' +
     (topics.length ? topics.map((t) => `${t}: ${byTopic[t].map(mark).join(' → ')}`).join('; ') : 'no tasks with topics yet (/mentor:task <title> #topic)'));
   const transfers = done.filter((d) => d.transfer);
-  lines.push(`  - transfer exercises done as tasks: ${transfers.length ? transfers.map((d) => `"${d.title}" hint ${mark(d)}`).join(', ') : 'none yet (/mentor:task <exercise> #transfer)'}`);
+  lines.push(`  - transfer exercises done as tasks: ${transfers.length ? transfers.map((d) => `"${titleOf(d)}" hint ${mark(d)}`).join(', ') : 'none yet (/mentor:task <exercise> #transfer)'}`);
   // Comprehension checks after code Claude wrote (explain mode, outside the scope), from the journal.
   const checks = {};
   for (const m of readJournal().matchAll(/^\s*- check:\s*(ok|miss)\s+(.+?)\s*$/gim)) {
@@ -1257,7 +1270,7 @@ function stats(days) {
   const j = journalStats(Date.now() - days * 86400000);
   const lines = [
     `[mentor] Stats for the last ${days} days (from ${EVENTS_FILE}):`,
-    `- tasks started: ${count('task_start')}, closed: ${done.length}, work time on closed tasks: ${workMinutes} min`,
+    `- tasks started: ${count('task_start')}, closed: ${done.length}, abandoned: ${count('task_abandoned')}, work time on closed tasks: ${workMinutes} min`,
     `- outcome measures:`,
     ...skillLines(),
     `  - median work time per closed task: ${median(done.map((d) => d.minutes || 0)) ?? 'n/a'} min; ` +
@@ -1272,9 +1285,9 @@ function stats(days) {
     `- closed tasks by highest hint level (without work from pauses): ` +
       byLevel.map((n, i) => `${i} ${LEVELS.en[i]}: ${n}`).join(', '),
     `- closed with code written during a pause (not counted above): ${withPause.length}` +
-      (withPause.length ? ` (${withPause.map((e) => `"${e.title}" ${e.pausedWork} lines`).join(', ')})` : ''),
+      (withPause.length ? ` (${withPause.map((e) => `"${titleOf(e)}" ${e.pausedWork} lines`).join(', ')})` : ''),
     `- closed with explain mode, Claude writing on purpose (not counted above): ${explained.length}` +
-      (explained.length ? ` (${explained.map((e) => `"${e.title}" ${e.explainWork || 0} lines`).join(', ')})` : ''),
+      (explained.length ? ` (${explained.map((e) => `"${titleOf(e)}" ${e.explainWork || 0} lines`).join(', ')})` : ''),
     `- hints requested: ${count('hint')}`,
     `- attempts described with /mentor:try: ${count('try')}`,
     `- "ready-made code" prompts stopped by the gate: ${count('gate_block')}`,
@@ -1295,7 +1308,7 @@ function stats(days) {
   }
   if (done.length) lines.push('- closed tasks:');
   for (const d of done) {
-    lines.push(`  - ${at(d).slice(0, 10)} [${label(d)}] "${d.title}" · hint ${d.hint}/${MAX_HINT} · ${d.minutes} min` +
+    lines.push(`  - ${at(d).slice(0, 10)} [${label(d)}] "${titleOf(d)}" · hint ${d.hint}/${MAX_HINT} · ${d.minutes} min` +
       (d.learned ? ` · user's note: ${d.learned}` : ''));
   }
   return lines.join('\n');

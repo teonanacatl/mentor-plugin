@@ -62,3 +62,14 @@ test('/mentor:wrong logs a false block and lets the next prompt through once', (
   assert.match(review, /false blocks \(\/mentor:wrong\): 1 of 2 gate stops \(50%\)/);
   assert.strictEqual(s.prompt('zrób mi review tego pliku').code, 0, '"zrób mi review" is not an order for code');
 });
+
+test('/mentor:wrong takes back one block, not one block many times', () => {
+  const s = setup();
+  s.prompt('zrób to za mnie');
+  assert.match(s.prompt('/mentor:wrong').json.systemMessage, /fałszywa blokada/);
+  assert.strictEqual(s.prompt('zrób to za mnie').code, 0, 'the pass');
+  assert.match(s.prompt('/mentor:wrong').json.systemMessage, /nie było ostatnio blokady/, 'that block is already taken back');
+  assert.strictEqual(s.prompt('zrób to za mnie').code, 2);
+  s.prompt('/mentor:wrong');
+  assert.match(ctx(s.prompt('/mentor:review-week')), /false blocks \(\/mentor:wrong\): 2 of 2 gate stops \(100%\)/);
+});
