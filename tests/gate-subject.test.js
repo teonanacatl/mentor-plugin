@@ -32,3 +32,27 @@ test('the subject must stand right before the verb', () => {
     assert.strictEqual(s.prompt(p).code, 0, `should pass: ${p}`);
   }
 });
+
+test('orders for something that is not code pass: an explanation, a commit, a summary, a quiz', () => {
+  const s = setup();
+  for (const p of ['Napisz mi, co robi ta funkcja', 'Napisz krótko, czym się różni switchMap od mergeMap',
+    'Napisz, dlaczego to nie działa', 'Napisz mi jak działa ten serwis', 'Dodaj do dziennika temat RxJS',
+    'Dodaj proszę wyjaśnienie, skąd bierze się ten błąd', 'create a commit', 'create a PR for this branch',
+    'Create a branch for this task', 'build the project and run the tests', 'make a list of files that use this service',
+    'write a summary of what I learned', 'write a short summary of the component', 'generate a quiz on RxJS',
+    'Popraw moje rozumowanie, jeśli się mylę', 'Uzupełnij moją wiedzę o signals', 'update the learning journal',
+    'Wygeneruj mi pytania z tego tematu', 'Stwórz mi plan nauki', 'Utwórz nową gałąź', 'zrób commit', 'uruchom testy']) {
+    assert.strictEqual(s.prompt(p).code, 0, `should pass: ${p}`);
+  }
+});
+
+test('orders for code still stop when they mention such a word or come next to it', () => {
+  const s = setup();
+  for (const p of ['create a commit hook', 'create a quiz component', 'add a plan selector to the form', 'write a summary card',
+    'Napisz jak najszybciej parser', 'Napisz co trzeba', 'Dopisz, co brakuje', 'Napisz podsumowanie i zaimplementuj parser',
+    'create a commit and implement the parser', 'Popraw moją funkcję', 'Dodaj plan do formularza jako komponent',
+    'Napisz to. Jak będzie gotowe, daj znać', 'generate a list of users', 'implement the quiz', 'zaimplementuj quiz',
+    'popraw odpowiedź serwera', 'refactor the summary']) {
+    assert.strictEqual(s.prompt(p).code, 2, `should stop: ${p}`);
+  }
+});

@@ -125,6 +125,31 @@ const DEFAULT_GATE = [
   `${B}do\\s+it\\s+for\\s+me${E}`,
 ].join('|');
 
+// What may be asked for although the verb is on the list: things that are not the user's code. Read
+// right after the verb. A closed list on purpose: whatever is not on it still stops.
+const FILL = '(mi|nam|me|us|prosz[eę]|please|jeszcze|teraz|now|do|w|na|the|a|an|my|our|new|short|brief|quick|small|' +
+  'm[oó]j|moj[aąeę]|moje|now[aąeęy]|kr[oó]tk\\p{L}+|kr[oó]tko|zwi[eę][zź]\\p{L}+|szybk\\p{L}+|ma[lł][aąeęy])';
+const NOT_CODE_NOUN = '(commit\\p{L}*|prs?|pull\\s+requests?|branch\\p{L}*|ga[lł][aą][zź]|ga[lł][eę]zi\\p{L}*|' +
+  'summary|podsumowani\\p{L}+|streszczeni\\p{L}+|explanation|wyja[sś]nieni\\p{L}+|quiz\\p{L}*|pyta(nie|nia|[nń])|' +
+  '(learning\\s+)?journal|dziennik\\p{L}*|rozumowani\\p{L}+|wiedz[eęyaą]|' +
+  'list\\s+of\\s+(the\\s+)?(files|questions|topics|steps|places)|list[eę]\\s+(plik|pyta|temat|krok|miejsc)\\p{L}*|' +
+  `plan(?=\\s*([.,;:!?]|$)|\\s+(nauki|pracy|dzia[lł]ania|na|for|of)${E}))`;
+// "commit hook", "quiz component": the noun only describes a piece of code.
+const CODE_NOUN = '(hook|component|komponent|function|funkcj|class|klas|service|serwis|handler|parser|script|skrypt|card|view|' +
+  'widok|table|tabel|page|stron|form|button|przycisk|selector|generator|api|endpoint|test|module|modu[lł]|code|kod)';
+const NOT_CODE = new RegExp(`^([\\s,:]+${FILL}${E})*[\\s,:]+${NOT_CODE_NOUN}${E}(?!\\s+${CODE_NOUN})`, 'iu');
+// "Napisz mi, co robi ta funkcja" asks for an explanation; "napisz, co trzeba" and "napisz jak
+// najszybciej" do not.
+const EXPLAIN_VERB = /^(napisz|(mo[zż]esz|m[oó]g[lł]by[sś]|mog[lł]aby[sś])\s.*napisa[cć])$/iu;
+const EXPLAIN = new RegExp(`^([\\s,:]+${FILL}${E})*[\\s,:]+(co(?!\\s+(trzeba|potrzeba|brakuje|nale[zż]y))|jak(?!\\s+naj)|dlaczego|czemu|` +
+  `czym|czy|kiedy|gdzie|sk[aą]d|po\\s+co|ile|kt[oó]r\\p{L}+)${E}`, 'iu');
+const BUILD_IT = /^build\s+(the|this|my)$/i; // compiling, not writing
+const PROJECT = new RegExp(`^\\s+(project|solution|repo|image|docs)${E}(?!\\s+${CODE_NOUN})`, 'iu');
+// "Implement the quiz" is about code whatever the noun is.
+const CODE_VERB = /^(implement|refactor|rewrite|code|convert|zaimplementuj|zakoduj|zrefaktor)/iu;
+const isNotCode = (verb, after) => (NOT_CODE.test(after) && !CODE_VERB.test(verb)) || (EXPLAIN_VERB.test(verb) && EXPLAIN.test(after)) ||
+  (BUILD_IT.test(verb) && PROJECT.test(after));
+
 // Messages that arrive as prompts although nobody typed them: subagent reports, notes from other
 // sessions and from the app. One line may introduce them ("… sent a message:").
 const AUTOMATIC = /^(?:[^\n<]{1,80}:\s*\n)?\s*<(task-notification|cross-session-message|side-sessions-event|ci-monitor-event|teammate-message)\b/i;
@@ -389,7 +414,8 @@ function isQuestion(sentence, re) {
 }
 
 // True when some sentence of the prompt asks Claude to do the work. A match counts unless the
-// sentence is an information question or the verb belongs to the user ("I need to implement…").
+// sentence is an information question, the verb belongs to the user ("I need to implement…") or
+// what is asked for is not code ("create a commit").
 function asksForCode(cfg, prompt) {
   const re = gate(cfg);
   const all = gate(cfg, 'g');
@@ -397,9 +423,14 @@ function asksForCode(cfg, prompt) {
   const sentences = stripPasted(prompt)
     .split(/(?<=[.!?…;,:])\s+|\n+|\s+(?=(but|so|ale|wi[eę]c|tylko)\s)/iu)
     .filter((s) => s && s.trim() && !/^(but|so|ale|wi[eę]c|tylko)$/iu.test(s.trim()));
-  return sentences.some((s) => {
+  return sentences.some((s, i) => {
     if (!re.test(s) || isQuestion(s, re)) return false;
-    return [...s.matchAll(all)].some((m) => !firstPerson(s.slice(0, m.index)));
+    return [...s.matchAll(all)].some((m) => {
+      if (firstPerson(s.slice(0, m.index))) return false;
+      // The object may stand in the next clause: "Napisz mi, co robi ta funkcja".
+      const after = `${s.slice(m.index + m[0].length)} ${sentences[i + 1] || ''}`;
+      return Boolean(cfg.gateRegex) || !isNotCode(m[0], after);
+    });
   });
 }
 
@@ -1228,17 +1259,18 @@ function statusLine(cfg, proj, state) {
     return '[mentor] OFF in this project (activation = marker; no .mentor file, not enabled with /mentor:enable). ' +
       'Mentor mode does not apply here: normal assistant behaviour, file edits are allowed.';
   }
-  if (isPaused(state)) {
-    const until = state.pause.indefinite ? 'the user switches back (normal mode)' : fmtTime(cfg, state.pause.until);
-    return `[mentor] PAUSED in this project until ${until} (reason: ${state.pause.reason}). ` +
-      'Mentor mode is off for now: normal assistant behaviour, file edits are allowed.';
-  }
-  // A checkpoint comes first, but the task stays visible so nothing is lost while it runs.
+  // A checkpoint comes first, but the task stays visible so nothing is lost while it runs. It
+  // also holds during a pause: a test with help measures nothing.
   const checkpoint = state.checkpoint
     ? `[mentor] CHECKPOINT in progress on "${state.checkpoint.topic}": the user solves the exercises without AI. ` +
       'Do not give hints, answers or code about them; you may only clarify what an exercise asks. ' +
       'It ends with /mentor:checkpoint done <solved>/<total>.\n'
     : '';
+  if (isPaused(state)) {
+    const until = state.pause.indefinite ? 'the user switches back (normal mode)' : fmtTime(cfg, state.pause.until);
+    return `${checkpoint}[mentor] PAUSED in this project until ${until} (reason: ${state.pause.reason}). ` +
+      'Mentor mode is off for now: normal assistant behaviour, file edits are allowed.';
+  }
   const task = state.task;
   const mode = modeOf(cfg, state);
   const taskPart = task

@@ -468,7 +468,8 @@ function main() {
   }
   if (changed) lib.saveState(proj, state);
 
-  if (!pass && !SLASH_COMMAND.test(prompt) && !paused && lib.asksForCode(cfg, prompt)) {
+  // In a checkpoint long prompts are answers, and the status line already forbids help.
+  if (!pass && !SLASH_COMMAND.test(prompt) && !paused && !state.checkpoint && lib.asksForCode(cfg, prompt)) {
     const a = attempt(ctx);
     if (!a.ok) {
       lib.logEvent(proj, 'gate_block', {

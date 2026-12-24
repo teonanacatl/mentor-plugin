@@ -61,3 +61,16 @@ test('the checkpoint time ends at the last long prompt, so a long question does 
   const done = s.prompt('/mentor:checkpoint done 2/3');
   assert.match(done.json.systemMessage, /2\/3 w 40 min.*Inny czas\?/);
 });
+
+test('answers pasted in a checkpoint are not gated, and a pause does not hide the checkpoint', () => {
+  const s = setup();
+  s.prompt('/mentor:checkpoint rxjs');
+  assert.strictEqual(s.prompt('1. mergeMap\n2. Napisz to przez switchMap, bo add the missing unsubscribe').code, 0);
+  s.prompt('/mentor:off pilna poprawka na produkcji');
+  const line = ctx(s.prompt('co dalej?'));
+  assert.match(line, /CHECKPOINT in progress on "rxjs"/);
+  assert.match(line, /PAUSED/);
+  s.prompt('/mentor:on');
+  s.prompt('/mentor:checkpoint done 2/3');
+  assert.strictEqual(s.prompt('napisz to').code, 2, 'the gate is back');
+});
