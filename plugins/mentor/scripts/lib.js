@@ -519,6 +519,18 @@ function inferMode(title) {
   return null;
 }
 
+// Globs typed as one word: commas separate them, `{a,b}` stands for one glob per alternative, and
+// the root of the repo (`.`, `./`, `/`) is everything in it.
+function splitGlobs(word) {
+  const expand = (g) => {
+    const m = g.match(/^(.*?)\{([^{}]*)\}(.*)$/);
+    return m ? m[2].split(',').flatMap((alt) => expand(m[1] + alt + m[3])) : [g];
+  };
+  return word.split(/,(?![^{]*\})/).filter(Boolean).flatMap(expand)
+    .map((g) => g.replace(/\\/g, '/').replace(/^(\.\/+)+/, ''))
+    .map((g) => (/^[./]?$/.test(g) ? '**' : g));
+}
+
 // Task options typed after the title: `--mine <glob…>` (the part the user writes; Claude may write
 // the rest), `--mode <kind>`, and #tags as topics (`#transfer` marks a transfer exercise).
 function parseTaskArgs(cfg, args) {
@@ -526,7 +538,7 @@ function parseTaskArgs(cfg, args) {
   let into = 'title';
   for (const tok of String(args).split(/\s+/).filter(Boolean)) {
     if (tok === '--mine') { into = 'mine'; continue; }
-    if (tok.startsWith('--mine=')) { out.scope.push(...tok.slice(7).split(',').filter(Boolean)); continue; }
+    if (tok.startsWith('--mine=')) { out.scope.push(...splitGlobs(tok.slice(7))); continue; }
     if (tok === '--mode') { into = 'mode'; continue; }
     // #123 is an issue number, not a topic: it stays in the title.
     const tag = tok.match(/^#([\p{L}\p{N}_.+-]+)$/u);
@@ -536,7 +548,7 @@ function parseTaskArgs(cfg, args) {
       else out.topics.push(t);
       continue;
     }
-    if (into === 'mine') { out.scope.push(...tok.split(',').filter(Boolean)); continue; }
+    if (into === 'mine') { out.scope.push(...splitGlobs(tok)); continue; }
     if (into === 'mode') { out.mode = MODES.includes(tok.toLowerCase()) ? tok.toLowerCase() : null; into = 'title'; continue; }
     out.title.push(tok);
   }
@@ -546,7 +558,7 @@ function parseTaskArgs(cfg, args) {
     const word = new RegExp(`(^|[^\\p{L}\\p{N}])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu');
     if (word.test(title) && !out.topics.includes(f)) out.topics.push(f);
   }
-  return { ...out, title, scope: out.scope.map((g) => g.replace(/\\/g, '/').replace(/^\.\//, '')) };
+  return { ...out, title };
 }
 
 function globToRegex(glob) {

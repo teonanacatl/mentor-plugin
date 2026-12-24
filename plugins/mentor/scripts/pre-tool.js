@@ -24,6 +24,11 @@ function real(p) {
   }
 }
 
+// Git Bash spells C:\Users as /c/Users, Cygwin as /cygdrive/c/Users.
+const POSIX_DRIVE = /(^|[\s'"=:(,])(?:\/cygdrive)?\/([a-z])(?=\/)/gi;
+const windowsDrives = (s) => (process.platform === 'win32' ? s.replace(POSIX_DRIVE, '$1$2:') : s);
+const resolvePath = (cwd, p) => path.resolve(cwd, windowsDrives(String(p)).replace(/^~(?=$|[\\/])/, os.homedir()));
+
 const norm = (p) => {
   const r = real(path.resolve(p));
   return process.platform === 'win32' ? r.toLowerCase() : r;
@@ -39,7 +44,7 @@ function inside(root, target) {
 // Mentor's state, Claude Code's settings files and installed plugins: off limits for Claude
 // even during a pause, because changing them would switch mentor mode off from the inside.
 function isProtectedPath(file, cwd) {
-  const target = path.resolve(cwd, file);
+  const target = resolvePath(cwd, file);
   if (norm(target) === norm(lib.LEARNING_FILE)) return false;
   if (inside(path.resolve(lib.DATA_DIR), target)) return true;
   const inConfig = inside(configDir(), target);
@@ -48,14 +53,26 @@ function isProtectedPath(file, cwd) {
   return (inConfig && inConfig.length === 1) || /^\.claude$/i.test(path.basename(path.dirname(target)));
 }
 
+// The memory directory, when the user keeps it somewhere else (autoMemoryDirectory in the settings).
+function memoryDir() {
+  try {
+    const dir = JSON.parse(fs.readFileSync(path.join(configDir(), 'settings.json'), 'utf8')).autoMemoryDirectory;
+    return /^(~[\\/]|[\\/]|[a-z]:)/i.test(dir || '') ? resolvePath(configDir(), dir) : null;
+  } catch {
+    return null; // no settings, or not readable: only the usual places
+  }
+}
+
 // Claude's own working files stay writable: plans and memory as Markdown, todos as JSON, and the
 // learning journal. Nothing that could be run as a script.
 function isAllowedPath(file, cwd) {
-  const target = path.resolve(cwd, file);
+  const target = resolvePath(cwd, file);
   if (norm(target) === norm(lib.LEARNING_FILE)) return true;
+  const ext = path.extname(target).toLowerCase();
+  const memory = ext === '.md' ? memoryDir() : null;
+  if (memory && inside(memory, target)) return true;
   const parts = inside(configDir(), target);
   if (!parts) return false;
-  const ext = path.extname(target).toLowerCase();
   if (parts[0] === 'plans' && parts.length > 1) return ext === '.md';
   if (parts[0] === 'todos' && parts.length > 1) return ext === '.json';
   return parts[0] === 'projects' && parts[2] === 'memory' && parts.length > 3 && ext === '.md';
@@ -64,7 +81,7 @@ function isAllowedPath(file, cwd) {
 // Files that give Claude lasting instructions: CLAUDE.md, agents, skills, commands, output styles,
 // hooks and rules, in the user's config or in the project. Written during a pause, they outlive it.
 function isLastingInstruction(file, cwd) {
-  const target = path.resolve(cwd, file);
+  const target = resolvePath(cwd, file);
   if (/^CLAUDE(\.local)?\.md$/i.test(path.basename(target))) return true;
   const inConfig = inside(configDir(), target);
   const dirs = /^(agents|skills|commands|output-styles|hooks|rules)$/i;
@@ -155,7 +172,7 @@ function isTamper(command) {
   const cmd = String(command || '');
   if (PLUGIN_CLI.test(cmd)) return true;
   if (MARKER.test(cmd) && REMOVES.test(cmd)) return true;
-  const slashes = (s) => (process.platform === 'win32' ? s.toLowerCase() : s).replace(/\\/g, '/');
+  const slashes = (s) => windowsDrives(process.platform === 'win32' ? s.toLowerCase() : s).replace(/\\/g, '/');
   const touches = PROTECTED_IN_SHELL.some((re) => re.test(cmd)) || SETTINGS_APART(cmd) ||
     slashes(cmd).includes(slashes(lib.DATA_DIR)) || slashes(cmd).includes(slashes(configDir()));
   return touches && !isSafeRead(cmd);
@@ -255,8 +272,8 @@ function main() {
   const toolInput = input.tool_input || {};
   const cwd = input.cwd || proj.dir;
   // The session's working tree first: a worktree may lie inside the main one.
-  const treeWith = (p) => [proj.dir, proj.home].find((dir) => inside(dir, path.resolve(cwd, p)));
-  const rel = (p) => path.relative(real(treeWith(p) || proj.dir), real(path.resolve(cwd, p)));
+  const treeWith = (p) => [proj.dir, proj.home].find((dir) => inside(dir, resolvePath(cwd, p)));
+  const rel = (p) => path.relative(real(treeWith(p) || proj.dir), real(resolvePath(cwd, p)));
   const isMcp = tool.startsWith('mcp__');
   const editFile = EDIT_TOOLS.has(tool) ? toolInput.file_path || toolInput.notebook_path || '' : '';
   const mcpTargets = isMcp ? mcpWriteTargets(tool, toolInput) : [];

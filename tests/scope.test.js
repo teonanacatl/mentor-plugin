@@ -74,3 +74,16 @@ test('0.7.1 details: typos in the scope, gitignore-style globs, scope share, tit
   assert.deepStrictEqual(s.state().task.topics, ['go']);
   assert.match(s.prompt('/mentor:task bez niczego').json.systemMessage, /pełniej: \/mentor:task bez niczego #<temat> --mine/);
 });
+
+test('--mine takes the whole repo as "." and alternatives in braces', () => {
+  const s = setup();
+  for (const all of ['.', './', '/', '**']) {
+    s.prompt(`/mentor:task całość ${all.length} --mine ${all}`);
+    assert.strictEqual(s.decision('Edit', { file_path: path.join(s.repo, 'src', 'deep', 'a.ts') }), 'deny', `--mine ${all}`);
+    assert.strictEqual(s.decision('Bash', { command: 'npx prettier -w src' }), 'ask', `--mine ${all}`);
+  }
+  s.prompt('/mentor:task dwa moduły --mine src/{parser,stream}/**,lib/*.{ts,js}');
+  assert.deepStrictEqual(s.state().task.scope, ['src/parser/**', 'src/stream/**', 'lib/*.ts', 'lib/*.js']);
+  assert.strictEqual(s.decision('Edit', { file_path: path.join(s.repo, 'src', 'stream', 'a.ts') }), 'deny');
+  assert.strictEqual(s.decision('Edit', { file_path: path.join(s.repo, 'src', 'util', 'a.ts') }), 'none');
+});

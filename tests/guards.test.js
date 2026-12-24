@@ -115,6 +115,30 @@ test('allowed places take only Markdown or JSON, and nothing there can be run', 
   }
 });
 
+test('on Windows a Git Bash path (/c/Users/…) is the same place as C:\\Users\\…', { skip: process.platform !== 'win32' }, () => {
+  const s = setup();
+  const posix = (p) => '/' + p[0].toLowerCase() + p.slice(2).replace(/\\/g, '/');
+  for (const cmd of [`node ${posix(s.config)}/plans/x.md`, `echo {} > ${posix(s.config)}/settings.json`,
+    `node -e "require('fs').rmSync('${posix(s.data)}/state', { recursive: true })"`, `rm "/cygdrive${posix(s.config)}/settings.json"`]) {
+    assert.strictEqual(s.decision('Bash', { command: cmd }), 'deny', `should deny: ${cmd}`);
+  }
+  assert.strictEqual(s.decision('Write', { file_path: `${posix(s.config)}/settings.json` }), 'deny');
+  assert.strictEqual(s.decision('Write', { file_path: `${posix(s.config)}/plans/x.md` }), 'none');
+  assert.strictEqual(s.decision('Bash', { command: `cat ${posix(s.config)}/settings.json` }), 'none');
+});
+
+test('the memory directory from the settings takes Markdown notes', () => {
+  const s = setup();
+  const memory = path.join(s.root, 'my-memory');
+  assert.strictEqual(s.decision('Write', { file_path: path.join(memory, 'MEMORY.md') }), 'deny', 'not configured');
+  fs.writeFileSync(path.join(s.config, 'settings.json'), JSON.stringify({ autoMemoryDirectory: memory }));
+  assert.strictEqual(s.decision('Write', { file_path: path.join(memory, 'MEMORY.md') }), 'none');
+  assert.strictEqual(s.decision('Write', { file_path: path.join(memory, 'run.js') }), 'deny');
+  assert.strictEqual(s.decision('Write', { file_path: path.join(s.repo, 'README.md') }), 'deny');
+  fs.writeFileSync(path.join(s.config, 'settings.json'), '{ broken');
+  assert.strictEqual(s.decision('Write', { file_path: path.join(memory, 'MEMORY.md') }), 'deny', 'unreadable settings allow nothing');
+});
+
 test('commands touching protected places pass only as plain reads', () => {
   const s = setup();
   for (const cmd of [
