@@ -2,8 +2,23 @@
 // What was recorded: /mentor:status, review-week, progress, whats-new, forget.
 
 const fs = require('fs');
+const path = require('path');
 const lib = require('../lib');
 const { context } = require('./context');
+
+// Why something may not work as expected: versions, options not used as typed, errors of the hooks.
+function diagnostics(proj, cfg) {
+  const manifest = path.join(__dirname, '..', '..', '.claude-plugin', 'plugin.json');
+  const git = lib.gitTry(proj.dir, ['--version']).trim();
+  const errors = lib.lastErrors(3);
+  const problems = [
+    ...(git ? [] : ['git is not on PATH: no try-first gate, no scope and no diff for the review']),
+    ...lib.optionProblems(cfg),
+    ...(errors.count ? [`${errors.count} errors in ${lib.ERROR_FILE}, the last ones:\n  - ${errors.last.map((l) => lib.shorten(l, 200)).join('\n  - ')}`] : []),
+  ];
+  return `Plugin ${JSON.parse(fs.readFileSync(manifest, 'utf8')).version} · Node ${process.version} · ${git || 'git missing'}\n` +
+    `Problems: ${problems.length ? '\n- ' + problems.join('\n- ') : 'none'}`;
+}
 
 function status({ cfg, proj, state, task, save }) {
   if (task) save();
@@ -11,7 +26,7 @@ function status({ cfg, proj, state, task, save }) {
     `Events log: ${lib.EVENTS_FILE} (the user's text in it: ${cfg.logText ? 'kept' : 'not kept, only lengths'})\n` +
     `Focus topics: ${cfg.focusTopics || 'none'}\n` +
     `Activation: ${cfg.activation} · mode: ${lib.modeOf(cfg, state)} · shell guard: ${cfg.bashGuard} · ` +
-    `an attempt needs ${cfg.minLines} changed lines of code`);
+    `an attempt needs ${cfg.minLines} changed lines of code\n` + diagnostics(proj, cfg));
 }
 
 const TOPICS_SHOWN = 8;

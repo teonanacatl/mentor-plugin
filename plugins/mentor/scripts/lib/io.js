@@ -68,6 +68,16 @@ function logError(where, err) {
   }
 }
 
+// How many errors the log holds and the last ones, without their stack traces.
+function lastErrors(n) {
+  try {
+    const heads = fs.readFileSync(ERROR_FILE, 'utf8').split('\n').filter((l) => /^\d{4}-\d\d-\d\dT\S+ /.test(l));
+    return { count: heads.length, last: heads.slice(-n) };
+  } catch {
+    return { count: 0, last: [] };
+  }
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 
 // Dates the user sees and Leitner due dates are local, not UTC: between midnight and 1–2 a.m. in
@@ -111,5 +121,5 @@ function blockPrompt(message) {
 
 module.exports = {
   DATA_DIR, STATE_DIR, EVENTS_FILE, LEARNING_FILE, PROGRESS_FILE, ERROR_FILE, MARKER, readInput, ensureDir, sha1, sleep, replaceFile,
-  logError, localDate, localDateTime, respond, blockPrompt,
+  logError, lastErrors, localDate, localDateTime, respond, blockPrompt,
 };
