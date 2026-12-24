@@ -10,7 +10,7 @@ const path = require('path');
 const { spawnSync, execFileSync } = require('child_process');
 
 const SCRIPTS = path.join(__dirname, '..', 'plugins', 'mentor', 'scripts');
-const { looksLikeWrite } = require(path.join(SCRIPTS, 'pre-tool.js'));
+const { looksLikeWrite, isTamper } = require(path.join(SCRIPTS, 'pre-tool.js'));
 const { codeLines } = require(path.join(SCRIPTS, 'chat-check.js'));
 
 const commit = (repo, msg) => {
@@ -96,4 +96,4 @@ function setup({ git = true, root: shared } = {}) {
 
 const ctx = (r) => r.json && r.json.hookSpecificOutput && r.json.hookSpecificOutput.additionalContext;
 
-module.exports = { SCRIPTS, commit, lines, tempRoot, setup, ctx, looksLikeWrite, codeLines };
+module.exports = { SCRIPTS, commit, lines, tempRoot, setup, ctx, looksLikeWrite, isTamper, codeLines };

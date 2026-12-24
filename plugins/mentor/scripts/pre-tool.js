@@ -98,8 +98,8 @@ const FLAG_WRITE = /(^|\s)--(write|fix)\b/;
 
 const WRITE_PATTERNS = [
   /\b(sed|perl)\s+(-\w*i|--in-place)/,
-  /\b(tee|sponge)\b/,
-  /\bgit\s+(apply|am|restore|checkout|switch|reset\s+--hard|pull|merge|rebase|cherry-pick|revert)\b|\bgit\s+clean\s+-\w*f/,
+  /(^|[\s;&|(])(tee|sponge)(?=\s|$)/,
+  /\bgit\s+(apply|am|restore|checkout|switch|reset\s+--hard|pull|merge|rebase|cherry-pick|revert)(?![\w-])|\bgit\s+clean\s+-\w*f/,
   /\bgit\s+stash\b(?!\s+(list|show)\b)/,
   /\bpatch\s+-p/,
   /\b(mv|cp|rm|touch|truncate|ln)\s/,
@@ -117,12 +117,37 @@ const WRITE_PATTERNS = [
   /\bdotnet\s+format\b|\bprisma\s+generate\b|\bclang-format\b[^|;&]*\s-i\b/,
 ];
 
-function looksLikeWrite(command) {
-  const cleaned = String(command || '')
-    .replace(/\d?>\s*&\s*\d/g, ' ')
-    .replace(/\d?>\s*(\/dev\/null|\$null|nul)\b/gi, ' ');
+// Programs that run code given to them as text (`node -e "…"`, `sh -c "…"`, a heredoc).
+const INTERPRETER = /(^|[\s(\\/])(node|deno|bun|tsx|ts-node|python[\d.]*|py|ruby|perl|php|(ba|z|da|k)?sh|pwsh|powershell|cmd|eval)(\.exe)?(?=\s|$)/i;
+const HEREDOC = /(<<-?\s*(["']?)([\w-]+)\2[^\n]*)\n[\s\S]*?\n\s*\3(?![\w-])/g;
+
+// `2>&1` and `> /dev/null` write no file.
+const withoutHarmlessRedirects = (command) => String(command || '')
+  .replace(/\d?>\s*&\s*\d/g, ' ')
+  .replace(/\d?>\s*(\/dev\/null|\$null|nul)\b/gi, ' ');
+
+// The commands of a command line, cut at ; | & and new lines but not inside quotes. `hidden` has
+// the quoted text left out. A double-quoted "$(…)" runs what is inside, so it is cut as well.
+function splitCommand(command) {
+  const quotes = [];
+  const masked = command.replace(QUOTED, (q) => (q[0] === '"' && /\$\(|`/.test(q) ? q : `\0${quotes.push(q) - 1}\0`));
+  return masked.split(/&&|\|\||[;|&\n]/).map((part) => ({
+    text: part.replace(/\0(\d+)\0/g, (_, i) => quotes[i]),
+    hidden: part.replace(/\0\d+\0/g, '""'),
+  }));
+}
+
+// `isCode`: the text is code or a command line handed to a tool that runs it.
+function looksLikeWrite(command, isCode = false) {
+  let cleaned = withoutHarmlessRedirects(command);
+  // A heredoc is data for `git commit -F -` or `cat`, but a program for an interpreter.
+  const script = isCode || (cleaned.includes('<<') && splitCommand(cleaned).some((c) => INTERPRETER.test(c.hidden)));
+  if (!script) cleaned = cleaned.replace(HEREDOC, '$1');
   const unquoted = cleaned.replace(QUOTED, '""');
-  return REDIRECT.test(unquoted) || FLAG_WRITE.test(unquoted) || WRITE_PATTERNS.some((re) => re.test(cleaned));
+  if (REDIRECT.test(unquoted) || FLAG_WRITE.test(unquoted)) return true;
+  // Quoted text is data too (a commit message, a search pattern), unless an interpreter runs it.
+  const run = script ? cleaned : splitCommand(cleaned).map((c) => (INTERPRETER.test(c.hidden) ? c.text : c.hidden)).join(';');
+  return WRITE_PATTERNS.some((re) => re.test(run));
 }
 
 // What switches mentor mode off: the user's Claude config dir, Claude Code's settings files,
@@ -131,7 +156,7 @@ function looksLikeWrite(command) {
 const USER_CONFIG = /(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)[\\/]\.claude\b/i;
 const PROTECTED_IN_SHELL = [
   USER_CONFIG, /\.claude[\\/]+settings(\.local)?\.json/i, /enabledPlugins/, /mentor-data/i,
-  /[\\/]\.claude[\\/]plugins\b/i, /plugins[\\/](data|cache|marketplaces)\b/i, /CLAUDE_(CONFIG_DIR|PLUGIN_DATA)/,
+  /[\\/]\.claude[\\/]plugins\b/i, /plugins[\\/](data|cache|marketplaces)(?![\w-])/i, /CLAUDE_(CONFIG_DIR|PLUGIN_DATA)/,
 ];
 // `cd .claude && sed -i … settings.json`: the dir and the file named apart.
 const SETTINGS_APART = (cmd) => /\.claude\b/i.test(cmd) && /(^|[\s'"\\/])settings(\.local)?\.json/i.test(cmd);
@@ -152,17 +177,17 @@ const SAFE_READERS = new Set([
 const GIT_READS = /^(status|log|diff|show|ls-files|rev-parse|blame|grep|config\s+(--get|-l|--list))\b/;
 
 function isSafeRead(command) {
-  const unquoted = String(command || '').replace(QUOTED, '""');
-  if (REDIRECT.test(unquoted)) return false;
-  for (const raw of String(command).split(/\|\||&&|[|;&\n]/)) {
-    const seg = raw.trim().replace(/^(\w+=\S*\s+)+/, '');
+  const cleaned = withoutHarmlessRedirects(command);
+  if (REDIRECT.test(cleaned.replace(QUOTED, '""'))) return false;
+  for (const { text } of splitCommand(cleaned)) {
+    const seg = text.trim().replace(/^(\w+=\S*\s+)+/, '');
     if (!seg) continue;
     const [first, ...rest] = seg.split(/\s+/);
     const name = path.basename(first.replace(/^["']|["']$/g, '')).toLowerCase().replace(/\.exe$/, '');
     if (!SAFE_READERS.has(name)) return false;
     const args = rest.join(' ');
     if (name === 'find' && /-(delete|exec|execdir|ok|fprint)/.test(args)) return false;
-    if (name === 'git' && !GIT_READS.test(args)) return false;
+    if (name === 'git' && !GIT_READS.test(args.replace(/^-C\s+\S+\s+/, ''))) return false;
   }
   return true;
 }
@@ -322,7 +347,7 @@ function main() {
   // In explain mode Claude writes on purpose; with a scope only commands naming the scope are guarded.
   const mode = lib.modeOf(cfg, state);
   const prefixes = state.task && state.task.scope ? lib.scopePrefixes(state.task.scope) : null;
-  const guarded = (c) => mode !== 'explain' && looksLikeWrite(c) &&
+  const guarded = (c) => mode !== 'explain' && looksLikeWrite(c, isMcp) &&
     (!prefixes || prefixes.length < state.task.scope.length || prefixes.some((p) => c.replace(/\\/g, '/').includes(p)));
   if (cfg.bashGuard !== 'off' && commands.some(guarded)) {
     if (cfg.bashGuard === 'deny') {

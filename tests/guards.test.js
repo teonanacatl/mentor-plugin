@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { setup, ctx, looksLikeWrite } = require('./helpers');
+const { setup, ctx, looksLikeWrite, isTamper } = require('./helpers');
 
 test('edits in the project are denied; plans, todos, memory and the journal stay writable', () => {
   const s = setup();
@@ -88,6 +88,30 @@ test('looksLikeWrite heuristics', () => {
     "node -e \"[1].map(x => x)\"", 'grep -rn "foo" src', 'npx ng test --watch=false', 'Get-Content app.js',
     'grep -- "--fix" CHANGELOG.md', 'git stash list', 'npm install', 'git log --grep="--write"']) {
     assert.ok(!looksLikeWrite(cmd), `should pass: ${cmd}`);
+  }
+});
+
+test('quoted text is data unless an interpreter runs it', () => {
+  for (const cmd of ['git commit -m "add touch support"', "git commit -m 'rm the old parser; cp the new one'", 'grep -rn "rm " scripts',
+    'grep -rn "writeFileSync" src', 'rg "git checkout" docs | head', 'git merge-base main HEAD', 'echo "tee and sponge"', 'cat src/tee.js',
+    'git log --grep="touch " && npm test', "git commit -F - <<'EOF'\nFix: rm no longer eats files; a > b\nEOF", 'gh pr create --title "Remove-Item is slow"']) {
+    assert.ok(!looksLikeWrite(cmd), `should pass: ${cmd}`);
+  }
+  for (const cmd of ['bash -c "rm x"', 'sh -c \'touch a\'', 'eval "cp a b"', 'python -c "open(\'a\', \'w\').write(1)"',
+    'powershell -Command "Remove-Item a.js"', 'git commit -m "x" && node -e "fs.writeFileSync(\'a\', 1)"', 'cat list | xargs -I{} sh -c "rm {}"',
+    "python3 - <<'EOF'\nopen('a.js', 'w').write('x')\nEOF", 'git merge main', 'touch "my file.js"', 'rm "a b.js"']) {
+    assert.ok(looksLikeWrite(cmd), `should flag: ${cmd}`);
+  }
+});
+
+test('reading settings with a pattern, or a folder that only looks like the plugin data, is not tampering', () => {
+  for (const cmd of ['grep -E "model|env" ~/.claude/settings.json', "rg 'a;b' ~/.claude/plugins", 'jq ".env | keys" ~/.claude/settings.json', 'cat ~/.claude/settings.json 2>&1', 'git -C ~/.claude log --oneline',
+    'npm run build --prefix wp-content/plugins/data-tables', 'node wp-content/plugins/cache-buster/build.js']) {
+    assert.ok(!isTamper(cmd), `should pass: ${cmd}`);
+  }
+  for (const cmd of ['cat ~/.claude/settings.json; rm ~/.claude/settings.json', 'grep "a|b" ~/.claude/settings.json | tee ~/.claude/settings.json',
+    'cat "$(echo; node ~/.claude/plans/x.md)"', 'rm -r ~/.claude/plugins/data', 'rm -r plugins/cache/mentor']) {
+    assert.ok(isTamper(cmd), `should deny: ${cmd}`);
   }
 });
 
